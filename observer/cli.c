@@ -18,6 +18,10 @@ static const char usage_text[] =
 	"  -d, --duration SEC    stop after SEC seconds (default: run until\n"
 	"                        interrupted)\n"
 	"  -o, --output FILE     write JSON to FILE instead of stdout\n"
+	"  -l, --log-file FILE   write diagnostics to FILE instead of stderr\n"
+	"  -v, --verbose         more diagnostics (-vv adds libbpf debug "
+	"output)\n"
+	"  -q, --quiet           errors only\n"
 	"  -h, --help            show this help\n";
 
 void usage(FILE *f, const char *prog)
@@ -61,6 +65,9 @@ int parse_args(int argc, char **argv, struct obs_config *cfg)
 		{"interval", required_argument, NULL, 'i'},
 		{"duration", required_argument, NULL, 'd'},
 		{"output", required_argument, NULL, 'o'},
+		{"log-file", required_argument, NULL, 'l'},
+		{"verbose", no_argument, NULL, 'v'},
+		{"quiet", no_argument, NULL, 'q'},
 		{"help", no_argument, NULL, 'h'},
 		{NULL, 0, NULL, 0},
 	};
@@ -70,9 +77,10 @@ int parse_args(int argc, char **argv, struct obs_config *cfg)
 
 	memset(cfg, 0, sizeof(*cfg));
 	cfg->interval_ms = 1000;
+	cfg->log_level = L_INFO;
 
-	while ((opt = getopt_long(argc, argv, "+i:d:o:h", longopts, NULL)) !=
-	       -1) {
+	while ((opt = getopt_long(argc, argv, "+i:d:o:l:vqh", longopts,
+				  NULL)) != -1) {
 		switch (opt) {
 		case 'i':
 			if (parse_uint(optarg, 10, 3600 * 1000, &val)) {
@@ -92,6 +100,16 @@ int parse_args(int argc, char **argv, struct obs_config *cfg)
 			break;
 		case 'o':
 			cfg->output = optarg;
+			break;
+		case 'l':
+			cfg->log_file = optarg;
+			break;
+		case 'v':
+			if (cfg->log_level < L_TRACE)
+				cfg->log_level++;
+			break;
+		case 'q':
+			cfg->log_level = L_ERR;
 			break;
 		case 'h':
 			usage(stdout, argv[0]);

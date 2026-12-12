@@ -103,6 +103,7 @@ int main(int argc, char **argv)
 	struct syscall_stats prev = {0}, cur, delta;
 	struct syscall_stats *percpu = NULL;
 	struct observer_bpf *skel = NULL;
+	LIBBPF_OPTS(bpf_object_open_opts, open_opts);
 	struct obs_config cfg;
 	__u64 interval_ns, next, end = 0;
 	FILE *out = stdout;
@@ -116,39 +117,42 @@ int main(int argc, char **argv)
 		fprintf(stderr, "Try '%s --help'.\n", argv[0]);
 		return 1;
 	}
+	if (log_init(cfg.log_level, cfg.log_file))
+		return 1;
 	pid = cfg.pids[0];
 	if (cfg.npids > 1)
-		fprintf(stderr, "Only the first PID is observed for now\n");
+		pr_warn("only the first PID is observed for now");
 
 	if (cfg.output) {
 		out = fopen(cfg.output, "w");
 		if (!out) {
-			fprintf(stderr, "Cannot open %s: %s\n", cfg.output,
-				strerror(errno));
-			return 1;
+			pr_err("cannot open %s: %s", cfg.output,
+			       strerror(errno));
+			goto out;
 		}
 	}
 
 	ncpus = libbpf_num_possible_cpus();
 	if (ncpus <= 0) {
-		fprintf(stderr, "Cannot determine CPU count: %s\n",
-			strerror(-ncpus));
-		return 1;
+		pr_err("cannot determine CPU count: %s", strerror(-ncpus));
+		goto out;
 	}
 
 	percpu = calloc(ncpus, sizeof(*percpu));
 	if (!percpu) {
-		perror("calloc");
+		pr_err("out of memory");
 		goto out;
 	}
 
-	skel = observer_bpf__open();
+	/* -vv: also ask the verifier for per-program statistics. */
+	open_opts.kernel_log_level = cfg.log_level >= L_TRACE ? 4 : 0;
+	skel = observer_bpf__open_opts(&open_opts);
 	if (!skel) {
-		fprintf(stderr, "Failed to open BPF object\n");
+		pr_err("failed to open BPF object");
 		goto out;
 	}
 	if (stat("/proc/self/ns/pid", &st)) {
-		perror("stat /proc/self/ns/pid");
+		pr_err("stat /proc/self/ns/pid: %s", strerror(errno));
 		goto out;
 	}
 	skel->rodata->target_tgid = pid;
@@ -159,13 +163,14 @@ int main(int argc, char **argv)
 	if (!err)
 		err = observer_bpf__attach(skel);
 	if (err) {
-		fprintf(stderr, "Failed to load/attach BPF programs: %s\n",
-			strerror(-err));
+		pr_err("failed to load/attach BPF programs: %s",
+		       strerror(-err));
 		goto out;
 	}
 
 	install_signals();
-	fprintf(stderr, "Watching PID %d; Ctrl-C to stop.\n", pid);
+	pr_info("watching PID %d every %u ms; Ctrl-C to stop", pid,
+		cfg.interval_ms);
 
 	interval_ns = (__u64)cfg.interval_ms * 1000000ULL;
 	next = now_ns() + interval_ns;
@@ -180,8 +185,7 @@ int main(int argc, char **argv)
 
 		err = read_totals(skel->maps.stats, percpu, ncpus, &cur);
 		if (err) {
-			fprintf(stderr, "Failed to read stats: %s\n",
-				strerror(-err));
+			pr_err("failed to read stats: %s", strerror(-err));
 			goto out;
 		}
 		delta = cur;
@@ -197,7 +201,9 @@ int main(int argc, char **argv)
 out:
 	observer_bpf__destroy(skel);
 	free(percpu);
-	if (out != stdout)
+	if (out && out != stdout)
 		fclose(out);
+	pr_debug("observer exiting with status %d", ret);
+	log_close();
 	return ret;
 }
