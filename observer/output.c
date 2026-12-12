@@ -204,6 +204,10 @@ void print_meta(const struct obs_config *cfg, const struct targets *ts)
 	jw_u64("scheduler", !cfg->no_sched);
 	jw_u64("self_stats", cfg->self_stats);
 	jw_u64("page_faults", !cfg->no_faults);
+	jw_arr_begin("app");
+	for (i = 0; i < cfg->napps; i++)
+		jw_str(NULL, cfg->apps[i]);
+	jw_arr_end();
 	jw_arr_begin("targets");
 	for (i = 0; i < ts->n; i++) {
 		jw_obj_begin(NULL);
@@ -365,6 +369,41 @@ static void print_io(const struct proc_stats *s)
 		     LAT_BUCKETS);
 }
 
+/*
+ * Application markers of the interval (--app). The averages complete
+ * the histograms, whose buckets are a decade wide. queue_depth is the
+ * consumer's backlog right now, in work IDs: how far the last message it
+ * started is behind the newest one published. It needs the producer to
+ * be observed too, and is left out until both sides have been seen.
+ */
+static void print_app(const struct targets *ts, const struct target *t,
+		      const struct proc_stats *s)
+{
+	__u64 timed = 0, worked = 0;
+	int b;
+
+	for (b = 0; b < LAT_BUCKETS; b++) {
+		timed += s->app_latency_hist[b];
+		worked += s->app_work_hist[b];
+	}
+	jw_u64("messages_published", s->app_published);
+	jw_u64("messages_started", s->app_started);
+	jw_u64("messages_finished", s->app_finished);
+	jw_dbl("message_latency_avg_us",
+	       timed ? s->app_latency_ns / 1e3 / timed : 0.0, 1);
+	jw_u64_array("message_latency_histogram_us", s->app_latency_hist,
+		     LAT_BUCKETS);
+	jw_dbl("processing_time_avg_us",
+	       worked ? s->app_work_ns / 1e3 / worked : 0.0, 1);
+	jw_u64_array("processing_time_histogram_us", s->app_work_hist,
+		     LAT_BUCKETS);
+	if (ts->app_published_id && t->app.started_id)
+		jw_u64("queue_depth",
+		       ts->app_published_id > t->app.started_id
+			       ? ts->app_published_id - t->app.started_id
+			       : 0);
+}
+
 void print_sample(const struct targets *ts, const struct target *t,
 		  __u64 elapsed_ns, const struct proc_stats *s)
 {
@@ -392,6 +431,8 @@ void print_sample(const struct targets *ts, const struct target *t,
 	print_io(s);
 	if (ts->cfg->per_fd)
 		print_fds(t, ts->cfg->per_fd);
+	if (ts->cfg->napps)
+		print_app(ts, t, s);
 
 	if (ts->cfg->per_syscall)
 		print_syscalls(t, ts->cfg->per_syscall);

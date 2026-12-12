@@ -13,12 +13,15 @@
  *   SC_LOG         consumer: append every update to this file
  *   SC_SYNC_EVERY  consumer: fsync the log after this many updates
  *                  (default 0: never)
+ *   SC_MARK_EVERY  both: call the marker functions for every Nth message
+ *                  (default 1: for all of them)
  */
 #ifndef SCENARIO_H
 #define SCENARIO_H
 
 #include <errno.h>
 #include <fcntl.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -36,6 +39,40 @@ typedef struct packet {
 	unsigned int price;
 	char symbol[7];
 } PacketData;
+
+/*
+ * Markers for observing the application from outside: empty functions
+ * for a tool to put probes on (the observer's --app option), called
+ * around the unit of work. They say what the kernel cannot see: which
+ * message is being handled and when it was published.
+ *
+ *   work_publish(id)            the producer made message id available
+ *   work_start(id, publish_ns)  a consumer starts on it; publish_ns is
+ *                               the message's CLOCK_MONOTONIC timestamp
+ *   work_finish(id)             the consumer is done with it
+ *
+ * noinline and the empty asm keep the calls in the program at any
+ * optimization level. Without a probe a call costs a few nanoseconds;
+ * with one, about a microsecond: SC_MARK_EVERY thins them out.
+ */
+__attribute__((noinline)) void work_publish(uint64_t id)
+{
+	(void)id;
+	__asm__ volatile("");
+}
+
+__attribute__((noinline)) void work_start(uint64_t id, uint64_t publish_ns)
+{
+	(void)id;
+	(void)publish_ns;
+	__asm__ volatile("");
+}
+
+__attribute__((noinline)) void work_finish(uint64_t id)
+{
+	(void)id;
+	__asm__ volatile("");
+}
 
 static inline unsigned long sc_env(const char *name, unsigned long def)
 {
@@ -86,12 +123,21 @@ static inline void sc_fill(PacketData *p, uint64_t seq)
 struct sc_pace {
 	unsigned long burst;
 	unsigned long pause_us;
+	unsigned long mark_every;
 };
 
 static inline void sc_pace_init(struct sc_pace *pace)
 {
 	pace->burst = sc_env("SC_BURST", 0);
 	pace->pause_us = sc_env("SC_PAUSE_US", 0);
+	pace->mark_every = sc_env("SC_MARK_EVERY", 1);
+}
+
+/* Call right before the message is handed to the consumers. */
+static inline void sc_publish(const struct sc_pace *pace, uint64_t seq)
+{
+	if (pace->mark_every && seq % pace->mark_every == 0)
+		work_publish(seq);
 }
 
 static inline void sc_pace(const struct sc_pace *pace, uint64_t seq)
@@ -105,6 +151,7 @@ struct sc_consumer {
 	HashMap map;
 	unsigned long delay_us;
 	unsigned long sync_every;
+	unsigned long mark_every;
 	int log_fd;
 	uint64_t consumed;
 };
@@ -116,6 +163,7 @@ static inline int sc_consumer_init(struct sc_consumer *c)
 	memset(c, 0, sizeof(*c));
 	c->delay_us = sc_env("SC_DELAY_US", 0);
 	c->sync_every = sc_env("SC_SYNC_EVERY", 0);
+	c->mark_every = sc_env("SC_MARK_EVERY", 1);
 	c->log_fd = -1;
 	if (log && *log) {
 		c->log_fd = open(log, O_WRONLY | O_CREAT | O_APPEND, 0644);
@@ -133,9 +181,13 @@ static inline int sc_consumer_init(struct sc_consumer *c)
 
 static inline int sc_consume(struct sc_consumer *c, const PacketData *p)
 {
+	bool marked = c->mark_every && p->seq % c->mark_every == 0;
 	char line[48];
 	int len;
 
+	if (marked)
+		work_start(p->seq, (uint64_t)p->timestamp.tv_sec * 1000000000 +
+					   p->timestamp.tv_nsec);
 	if (map_set(&c->map, p->symbol, p->price) < 0) {
 		perror("map_set");
 		return -1;
@@ -156,6 +208,8 @@ static inline int sc_consume(struct sc_consumer *c, const PacketData *p)
 	}
 	if (c->delay_us)
 		sc_sleep_us(c->delay_us);
+	if (marked)
+		work_finish(p->seq);
 	return 0;
 }
 

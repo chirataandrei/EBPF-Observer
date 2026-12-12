@@ -112,6 +112,8 @@ static int sample(struct targets *ts, struct proc_stats *percpu, int ncpus,
 		return err;
 	}
 
+	app_sample(ts);
+
 	*dropped = 0;
 	for (i = 0; i < ts->n; i++) {
 		struct target *t = &ts->list[i];
@@ -281,6 +283,7 @@ int main(int argc, char **argv)
 	skel->rodata->per_fd = cfg.per_fd > 0;
 	skel->rodata->page_size = sysconf(_SC_PAGESIZE);
 	faults_prepare(skel, &cfg);
+	app_prepare(skel, &cfg);
 	/* Since Linux 6.5; without it the issuing task owns the request. */
 	if (libbpf_find_vmlinux_btf_id("block_io_start", BPF_TRACE_RAW_TP) > 0)
 		skel->rodata->rq_owner_at_start = true;
@@ -310,6 +313,8 @@ int main(int argc, char **argv)
 	}
 
 	faults_attach(skel, &cfg);
+	if (app_attach(skel, &cfg))
+		goto out;
 
 	/* After attach, so nothing that starts in between is missed. */
 	if (targets_init(&ts, skel, cfg.pids, cfg.npids, cfg.tree))
@@ -392,6 +397,7 @@ int main(int argc, char **argv)
 
 out:
 	ring_buffer__free(rb);
+	app_close();
 	observer_bpf__destroy(skel);
 	selfstats_close();
 	free(percpu);

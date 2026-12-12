@@ -69,6 +69,7 @@ int main(void)
 	for (seq = 1; seq <= messages; seq++) {
 		/* Timestamped just before it is handed to the socket. */
 		sc_fill(&packet, seq);
+		sc_publish(&pace, seq);
 		if (send_all(fds[(seq - 1) % consumers], &packet,
 			     sizeof(packet)) < 0) {
 			perror("send");

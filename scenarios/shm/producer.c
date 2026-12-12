@@ -60,6 +60,7 @@ int main(void)
 
 	for (seq = 1; seq <= messages; seq++) {
 		sc_fill(&packet, seq);
+		sc_publish(&pace, seq);
 
 		pthread_mutex_lock(&info->mutex);
 

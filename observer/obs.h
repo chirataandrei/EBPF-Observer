@@ -10,6 +10,9 @@
 
 #include "observer.h"
 
+/* Binaries that can be given with --app. */
+#define MAX_APPS 8
+
 struct obs_config {
 	/* Sampling interval. */
 	unsigned int interval_ms;
@@ -38,6 +41,9 @@ struct obs_config {
 	unsigned int per_fd;
 	/* Record user stacks of slow syscalls. */
 	bool stacks;
+	/* Binaries whose work_* marker functions get uprobes (--app). */
+	const char *apps[MAX_APPS];
+	int napps;
 	/* Report what the observer itself costs (observer_stats lines). */
 	bool self_stats;
 	/* Leave the scheduler programs out: no scheduler metrics. */
@@ -100,6 +106,8 @@ struct target {
 	struct proc_stats prev;
 	/* Resident memory when last sampled. */
 	struct rss_info rss;
+	/* Position in the application's stream of work when last sampled. */
+	struct app_info app;
 	/* Per-syscall table (allocated on first use, MAX_SYSCALL_NR). */
 	struct sc_prev *sc_prev;
 	/* This interval's syscalls, sorted by total time. */
@@ -126,6 +134,8 @@ struct targets {
 	int ncpus;
 	/* Current threshold of the slowest_syscalls list (0: off). */
 	__u64 slow_ns;
+	/* Highest work ID any target has published so far (--app). */
+	__u64 app_published_id;
 };
 
 /* log.c: levels, from most to least severe */
@@ -177,6 +187,12 @@ int io_init(struct observer_bpf *skel);
 int blkdevs_sample(struct targets *ts);
 int fds_sample(struct targets *ts);
 void fds_forget(struct targets *ts, struct target *t);
+
+/* app.c */
+void app_prepare(struct observer_bpf *skel, const struct obs_config *cfg);
+int app_attach(struct observer_bpf *skel, const struct obs_config *cfg);
+void app_sample(struct targets *ts);
+void app_close(void);
 
 /* selfstats.c */
 int selfstats_init(struct bpf_object *obj);

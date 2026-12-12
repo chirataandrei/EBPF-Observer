@@ -11,6 +11,10 @@
 #             CONSUMER_CGROUP: cgroup v2 directory the consumer is moved
 #               into as soon as it starts (to limit its CPU, for example)
 #             SC_CONSUMERS: consumers to start (scenarios only, default 1)
+#             SC_APP=1: also collect application metrics (scenarios only):
+#               adds --app for the producer and the consumer binary
+#             WORKLOAD_BIN: directory of the workload binaries, if not the
+#               ones Bazel built (bazel-bin/<workload>)
 # Output:     results/<workload>-<ipc>-<role>.json (one JSON object per line)
 
 set -euo pipefail
@@ -64,6 +68,11 @@ if [ "$workload" = market-data-long ] && [ ! -f market-data-long/updates.txt ]; 
 fi
 
 bin=$root/bazel-bin
+wbin=${WORKLOAD_BIN:-$bin/$workload}
+app_args=()
+if [ "$workload" = scenarios ] && [ "${SC_APP:-0}" = 1 ]; then
+	app_args=(--app "$wbin/$prefix-$ipc-producer" --app "$wbin/$prefix-$ipc-consumer")
+fi
 out=$root/results/${RUN_NAME:-$workload-$ipc-$role}.json
 mkdir -p "$root/results"
 
@@ -77,14 +86,14 @@ trap cleanup EXIT
 # Workloads open their input files relative to the variant directory.
 cd "$root/$workload/$dir"
 
-"$bin/$workload/$prefix-$ipc-producer" >/dev/null &
+"$wbin/$prefix-$ipc-producer" >/dev/null &
 producer=$!
 pids+=("$producer")
 sleep 0.5
 
 consumers=()
 for ((i = 0; i < nconsumers; i++)); do
-	"$bin/$workload/$prefix-$ipc-consumer" >/dev/null &
+	"$wbin/$prefix-$ipc-consumer" >/dev/null &
 	consumers+=("$!")
 	if [ -n "${CONSUMER_CGROUP:-}" ]; then
 		echo "$!" | $sudo tee "$CONSUMER_CGROUP/cgroup.procs" >/dev/null
@@ -100,7 +109,7 @@ esac
 
 # The observer stops by itself once every target has exited.
 # shellcheck disable=SC2086 # OBSERVER_ARGS is a list of options
-$sudo "$bin/observer/observer" ${OBSERVER_ARGS:-} "${targets[@]}" >"$out" &
+$sudo "$bin/observer/observer" ${OBSERVER_ARGS:-} "${app_args[@]}" "${targets[@]}" >"$out" &
 pids+=("$!")
 
 wait "${consumers[@]}" "$producer" || true

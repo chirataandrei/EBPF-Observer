@@ -84,6 +84,7 @@ cc_library(
 cc_binary(
     name = "observer",
     srcs = [
+        "app.c",
         "cli.c",
         "events.c",
         "fds.c",

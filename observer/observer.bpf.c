@@ -46,6 +46,17 @@ __u64 event_ns;
 __u64 sc_epoch;
 /* Size of a page, to turn the kernel's page counts into bytes. */
 const volatile __u64 page_size = 4096;
+/*
+ * ELF machine of the kernel this object was built for (0: not known).
+ * User space compares it with a binary before putting uprobes on it.
+ */
+#if defined(__TARGET_ARCH_arm64)
+const volatile __u32 kernel_machine = OBS_EM_AARCH64;
+#elif defined(__TARGET_ARCH_x86)
+const volatile __u32 kernel_machine = OBS_EM_X86_64;
+#else
+const volatile __u32 kernel_machine;
+#endif
 
 /* Observed processes: global tgid -> slot and namespace PID. */
 struct {
@@ -94,6 +105,14 @@ struct {
 	__type(key, __u32);
 	__type(value, struct rss_info);
 } rss SEC(".maps");
+
+/* Application progress per target slot (see struct app_info). */
+struct {
+	__uint(type, BPF_MAP_TYPE_ARRAY);
+	__uint(max_entries, MAX_TARGETS);
+	__type(key, __u32);
+	__type(value, struct app_info);
+} app SEC(".maps");
 
 /* I/O per descriptor of the targets; old entries make room for new. */
 struct {
@@ -211,6 +230,7 @@ get_thread(__u32 tid, __u32 tgid, const struct target_info *t)
 #include "sched.bpf.h"
 #include "mem.bpf.h"
 #include "io.bpf.h"
+#include "app.bpf.h"
 
 /*
  * Reserve an event about task and fill in the common header. On a full

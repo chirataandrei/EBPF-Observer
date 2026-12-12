@@ -49,6 +49,14 @@ static const char usage_text[] =
 	"                        with the most bytes read and written per\n"
 	"                        process and interval (default 4, 0: off)\n"
 	"\n"
+	"Application metrics:\n"
+	"      --app BINARY      probe the marker functions work_publish,\n"
+	"                        work_start and work_finish of BINARY: "
+	"messages,\n"
+	"                        message latency, processing time, queue "
+	"depth\n"
+	"                        (may be given several times)\n"
+	"\n"
 	"Cost of the observer:\n"
 	"      --self-stats      observer_stats line per interval: runs and "
 	"time of\n"
@@ -104,6 +112,7 @@ int parse_args(int argc, char **argv, struct obs_config *cfg)
 		OPT_PER_FD,
 		OPT_SELF_STATS,
 		OPT_NO_SCHED,
+		OPT_APP,
 	};
 	static const struct option longopts[] = {
 		{"per-syscall", required_argument, NULL, OPT_PER_SYSCALL},
@@ -114,6 +123,7 @@ int parse_args(int argc, char **argv, struct obs_config *cfg)
 		{"per-fd", required_argument, NULL, OPT_PER_FD},
 		{"self-stats", no_argument, NULL, OPT_SELF_STATS},
 		{"no-sched", no_argument, NULL, OPT_NO_SCHED},
+		{"app", required_argument, NULL, OPT_APP},
 		{"interval", required_argument, NULL, 'i'},
 		{"duration", required_argument, NULL, 'd'},
 		{"tree", no_argument, NULL, 't'},
@@ -214,6 +224,14 @@ int parse_args(int argc, char **argv, struct obs_config *cfg)
 			break;
 		case OPT_NO_SCHED:
 			cfg->no_sched = true;
+			break;
+		case OPT_APP:
+			if (cfg->napps == MAX_APPS) {
+				fprintf(stderr, "too many --app (max %d)\n",
+					MAX_APPS);
+				return -1;
+			}
+			cfg->apps[cfg->napps++] = optarg;
 			break;
 		case 'h':
 			usage(stdout, argv[0]);

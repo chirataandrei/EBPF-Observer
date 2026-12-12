@@ -94,6 +94,18 @@ struct proc_stats {
 	/* Issue to completion time of each. */
 	__u64 block_hist[LAT_BUCKETS];
 
+	/* Application markers (--app, uprobes on the application). */
+	/* Calls of work_publish, work_start and work_finish. */
+	__u64 app_published;
+	__u64 app_started;
+	__u64 app_finished;
+	/* From the publish time given to work_start until that call. */
+	__u64 app_latency_ns;
+	__u64 app_latency_hist[LAT_BUCKETS];
+	/* From work_start to work_finish on the same thread. */
+	__u64 app_work_ns;
+	__u64 app_work_hist[LAT_BUCKETS];
+
 	/* Observer diagnostics. */
 	/* Events lost because the ring buffer was full. */
 	__u64 dropped_events;
@@ -158,6 +170,8 @@ struct thread_state {
 	__u64 runnable_ns;
 	/* Entry time of the page fault being handled, 0 if none. */
 	__u64 pf_enter_ns;
+	/* Time of the last work_start without a work_finish, 0 if none. */
+	__u64 work_start_ns;
 };
 
 /*
@@ -174,6 +188,21 @@ struct thread_state {
 struct rss_info {
 	__u64 bytes[RSS_KINDS];
 };
+
+/*
+ * Where a process is in the application's stream of work (app map,
+ * indexed by slot): the highest work ID it passed to work_publish and to
+ * work_start. A snapshot like RSS; the difference between what has been
+ * published and what a consumer has started is that consumer's backlog.
+ */
+struct app_info {
+	__u64 published_id;
+	__u64 started_id;
+};
+
+/* ELF machine numbers of the kernel architectures we know (--app). */
+#define OBS_EM_X86_64 62
+#define OBS_EM_AARCH64 183
 
 /*
  * Per-descriptor I/O (fd_stats map, --per-fd). The inode is part of the
