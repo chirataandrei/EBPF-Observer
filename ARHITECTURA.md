@@ -1,6 +1,6 @@
 # Arhitectura proiectului eBPF Observer
 
-> Secțiunea 4 descrie observer-ul de după TODO 1–6. Faza 0 a bonusului (mai multe procese, map-ul `threads`, ring buffer, opțiuni CLI, logging, modul spawn) a schimbat map-urile și împărțirea pe fișiere: vezi [FAZA0.md](FAZA0.md).
+> Secțiunea 4 descrie observer-ul de după TODO 1–6. Faza 0 a bonusului (mai multe procese, map-ul `threads`, ring buffer, opțiuni CLI, logging, modul spawn) a schimbat map-urile și împărțirea pe fișiere: vezi [FAZA0.md](FAZA0.md). Metricile de scheduler (Faza 1) sunt descrise în [FAZA1.md](FAZA1.md).
 
 Acest document explică cum sunt organizate piesele proiectului, cum comunică între ele și ce se întâmplă, pas cu pas, de la `bazel build` până la linia JSON din `results/`.
 

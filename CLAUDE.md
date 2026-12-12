@@ -42,7 +42,7 @@ cd market-data/shm && ../../bazel-bin/market-data/md-shm-producer & ../../bazel-
 
 Binary names: `md-*`, `cpuint-*` and `io-*` combined with `{shm,unix,net}-{producer,consumer}`. `io-intensive` also has `net-iovec-{producer,consumer}`, which `run.sh` does not cover.
 
-There are no tests and no automatic checker. To check your work, build, run against a workload and look at the JSON. `testloads/` holds small programs with known behaviour for that (`threads`: K short-lived threads per second). Format C code with the per-directory `.clang-format` (Linux kernel style: tabs, 8 wide, 80 columns).
+There are no tests and no automatic checker. To check your work, build, run against a workload and look at the JSON. `testloads/` holds small programs with known behaviour for that (`threads`: K short-lived threads per second; `spin`: N busy threads; `sleeper`: periodic sleep). `spin` and `sleeper` print the kernel's own scheduler accounting on exit, and `scripts/validate-sched.py` compares the observer's scheduler metrics against it. Format C code with the per-directory `.clang-format` (Linux kernel style: tabs, 8 wide, 80 columns).
 
 ## Architecture
 
@@ -57,16 +57,17 @@ The observer's BPF compile adds `-mcpu=v3` (atomic fetch-add) and `-D__TARGET_AR
 
 The path is extended with `/usr/sbin`, and the `BPFTOOL` env var can override the bpftool binary.
 
-How the observer is split (Phase 0 of `PLAN.md`, explained in `FAZA0.md`):
+How the observer is split (Phase 0 of `PLAN.md`, explained in `FAZA0.md`; scheduler metrics are Phase 1, in `FAZA1.md`):
 - `observer.h`: types shared by kernel and user side: `struct proc_stats` (cumulative per-process counters, **only `__u64` counters**, added/subtracted word by word), `struct target_info`, `struct thread_state`, `struct event` (ring buffer record), `struct task_rec` (task iterator record), `SYSCALL_HIST_BUCKETS`, `LAT_BUCKETS`, `MAX_TARGETS`. The kernel side gets `__u64` from `vmlinux.h` and the user side from `<linux/types.h>`.
 - `observer.bpf.c`:
   - maps: `targets` (HASH, global tgid → slot, namespace PID, flags), `stats` (`PERCPU_ARRAY`, one `struct proc_stats` per slot; slots are never reused), `threads` (HASH, global tid → `struct thread_state`), `events` (`RINGBUF`).
   - `.rodata` `pidns_ino` (observer's PID namespace), `.bss` `next_slot` (shared slot allocator, atomic on both sides), `spawn_parent`/`spawn_flags` (spawn mode).
-  - programs: `raw_syscalls/sys_enter|sys_exit` tracepoints; `tp_btf/sched_process_fork|exit|exec` (thread/process lifecycle, `--tree` children); `iter/task` `dump_tasks`, run on demand to translate namespace PIDs into global tgids and find threads/descendants.
+  - programs: `raw_syscalls/sys_enter|sys_exit` tracepoints; `tp_btf/sched_process_fork|exit|exec` (thread/process lifecycle, `--tree` children); `iter/task` `dump_tasks`, run on demand to translate namespace PIDs into global tgids, find threads/descendants and give each existing thread its starting scheduler state and prior CPU time.
+  - `sched.bpf.h` (included by `observer.bpf.c`): `tp_btf/sched_switch|sched_wakeup|sched_wakeup_new|sched_migrate_task`, keyed by the tid of the task the event is about (not current). They only look up `threads` (`oncpu_ns`, `offcpu_ns`, `runnable_ns` timestamps), never create entries. User space adds the time still in progress at each sample (`targets_add_inflight`), and `sample()` never lets a counter go backwards.
   - Filtering is a `targets` lookup on the global tgid. `ns_pid_of()` translates a `struct pid` into the observer's namespace (the observer may run in a container).
 - user side: `main.c` (load/attach, sampling loop on `CLOCK_MONOTONIC` deadlines, `ring_buffer__poll` between samples), `cli.c` (options), `log.c` (levels, `--log-file`, libbpf messages), `output.c` (JSON Lines writer `jw_*`, `meta` and `sample` lines), `targets.c` (target list, task scan, spawn), `events.c` (ring buffer events → JSON), `obs.h` (declarations).
 
-Output (schema 2, JSON Lines): a `meta` line first, then per interval one `"event":"sample"` line per process (the TODO 1–6 keys unchanged, plus `comm`, `interval_ms`, `dropped_events`), and individual `thread_start`, `thread_exit`, `process_start`, `process_exec`, `process_exit` lines.
+Output (schema 2, JSON Lines): a `meta` line first, then per interval one `"event":"sample"` line per process (the TODO 1–6 keys unchanged, plus `comm`, `interval_ms`, the scheduler keys `cpu_time_ms` (cumulative), `cpu_percent`, `*context_switches`, `cpu_migrations`, `runnable_delay_*`, `off_cpu_*`, and `dropped_events`), and individual `thread_start`, `thread_exit`, `process_start`, `process_exec`, `process_exit` lines.
 
 When adding a metric: add `__u64` counters to `struct proc_stats` (snapshot values go in their own map), update them in BPF through the slot (`slot_stats()`), and print them in `print_sample()`; the user-side delta needs no change. Output keys should follow the names in `observer/README.md`. Large structs never go on the BPF stack (use a map value or `bpf_ringbuf_reserve`).
 
