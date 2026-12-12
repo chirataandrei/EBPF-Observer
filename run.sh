@@ -4,6 +4,10 @@
 #   ipc:      shm | unix | net
 #   role:     consumer (default) | producer | both
 # Env:        OBSERVER_ARGS: extra observer options, e.g. "-i 200 -v"
+#             RUN_NAME: name of the output file instead of
+#               <workload>-<ipc>-<role> (scripts/scenario.sh sets it)
+#             CONSUMER_CGROUP: cgroup v2 directory the consumer is moved
+#               into as soon as it starts (to limit its CPU, for example)
 # Output:     results/<workload>-<ipc>-<role>.json (one JSON object per line)
 
 set -euo pipefail
@@ -50,7 +54,7 @@ if [ "$workload" = market-data-long ] && [ ! -f market-data-long/updates.txt ]; 
 fi
 
 bin=$root/bazel-bin
-out=$root/results/$workload-$ipc-$role.json
+out=$root/results/${RUN_NAME:-$workload-$ipc-$role}.json
 mkdir -p "$root/results"
 
 pids=()
@@ -71,6 +75,9 @@ sleep 0.5
 "$bin/$workload/$prefix-$ipc-consumer" >/dev/null &
 consumer=$!
 pids+=("$consumer")
+if [ -n "${CONSUMER_CGROUP:-}" ]; then
+	echo "$consumer" | $sudo tee "$CONSUMER_CGROUP/cgroup.procs" >/dev/null
+fi
 
 case $role in
 consumer) targets=("$consumer") ;;
