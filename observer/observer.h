@@ -38,4 +38,35 @@ struct proc_stats {
 _Static_assert(sizeof(struct proc_stats) % sizeof(__u64) == 0,
 	       "struct proc_stats must hold only __u64 counters");
 
+#define OBS_COMM_LEN 16
+
+/*
+ * Value of the targets map, keyed by the global (init namespace) tgid.
+ * slot indexes the per-CPU stats array; slots are never reused, so a new
+ * target always starts from zeroed counters.
+ */
+struct target_info {
+	__u32 slot;
+	/* PID as seen in the observer's PID namespace (what JSON shows). */
+	__u32 ns_tgid;
+	__u32 flags;
+	__u32 _pad;
+};
+
+/* One record per task, written by the iter/task program. */
+struct task_rec {
+	/* Global (init namespace) IDs, used as map keys. */
+	__u32 tgid;
+	__u32 tid;
+	/* The same IDs in the observer's PID namespace; 0 if not visible. */
+	__u32 ns_tgid;
+	__u32 ns_tid;
+	/* Global tgid of the parent process. */
+	__u32 ppid;
+	__u32 _pad;
+	/* CLOCK_MONOTONIC, like bpf_ktime_get_ns(). */
+	__u64 start_ns;
+	char comm[OBS_COMM_LEN];
+};
+
 #endif /* OBSERVER_H */

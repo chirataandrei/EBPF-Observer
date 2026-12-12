@@ -49,63 +49,49 @@ static void install_signals(void)
 	sigaction(SIGTERM, &sa, NULL);
 }
 
-/* struct proc_stats is all __u64 counters: add and subtract word by word. */
-static void stats_add(struct proc_stats *dst, const struct proc_stats *src)
+/* Print one sample line per target and remember the new totals. */
+static int sample(struct targets *ts, struct proc_stats *percpu, int ncpus,
+		  __u64 elapsed_ns)
 {
-	__u64 *d = (__u64 *)dst;
-	const __u64 *s = (const __u64 *)src;
-	size_t i;
+	struct proc_stats cur, delta;
+	const __u64 *p;
+	__u64 *d;
+	size_t w;
+	int i, err;
 
-	for (i = 0; i < PROC_STATS_WORDS; i++)
-		d[i] += s[i];
-}
+	for (i = 0; i < ts->n; i++) {
+		struct target *t = &ts->list[i];
 
-static void stats_sub(struct proc_stats *dst, const struct proc_stats *src)
-{
-	__u64 *d = (__u64 *)dst;
-	const __u64 *s = (const __u64 *)src;
-	size_t i;
-
-	for (i = 0; i < PROC_STATS_WORDS; i++)
-		d[i] -= s[i];
-}
-
-static int read_totals(const struct bpf_map *map, struct proc_stats *percpu,
-		       int ncpus, struct proc_stats *total)
-{
-	__u32 zero = 0;
-	int cpu;
-	int err;
-
-	/*
-	 * A per-CPU lookup fills one value per possible CPU, so the buffer
-	 * must hold ncpus entries (each value is padded to 8 bytes; the
-	 * struct is all __u64, so sizeof() already is).
-	 */
-	err = bpf_map__lookup_elem(map, &zero, sizeof(zero), percpu,
-				   ncpus * sizeof(*percpu), 0);
-	if (err)
-		return err;
-
-	memset(total, 0, sizeof(*total));
-	for (cpu = 0; cpu < ncpus; cpu++)
-		stats_add(total, &percpu[cpu]);
+		err = target_read(ts, t, percpu, ncpus, &cur);
+		if (err) {
+			pr_err("failed to read stats of PID %d: %s", t->pid,
+			       strerror(-err));
+			return err;
+		}
+		/* Kernel counters are cumulative: report the difference. */
+		delta = cur;
+		d = (__u64 *)&delta;
+		p = (const __u64 *)&t->prev;
+		for (w = 0; w < PROC_STATS_WORDS; w++)
+			d[w] -= p[w];
+		t->prev = cur;
+		print_sample(t, elapsed_ns, &delta);
+	}
 	return 0;
 }
 
 int main(int argc, char **argv)
 {
-	struct proc_stats prev = {0}, cur, delta;
+	LIBBPF_OPTS(bpf_object_open_opts, open_opts);
 	struct proc_stats *percpu = NULL;
 	struct observer_bpf *skel = NULL;
-	LIBBPF_OPTS(bpf_object_open_opts, open_opts);
+	static struct targets ts;
 	struct obs_config cfg;
 	__u64 interval_ns, next, last, now, end = 0;
 	FILE *out = stdout;
 	struct stat st;
 	int ret = 1;
 	int ncpus;
-	pid_t pid;
 	int err;
 
 	if (parse_args(argc, argv, &cfg)) {
@@ -114,9 +100,6 @@ int main(int argc, char **argv)
 	}
 	if (log_init(cfg.log_level, cfg.log_file))
 		return 1;
-	pid = cfg.pids[0];
-	if (cfg.npids > 1)
-		pr_warn("only the first PID is observed for now");
 
 	if (cfg.output) {
 		out = fopen(cfg.output, "w");
@@ -146,13 +129,17 @@ int main(int argc, char **argv)
 		pr_err("failed to open BPF object");
 		goto out;
 	}
+	/*
+	 * Identifies our PID namespace, so BPF can translate global IDs into
+	 * the PIDs we print. This is not a metric read from /proc.
+	 */
 	if (stat("/proc/self/ns/pid", &st)) {
 		pr_err("stat /proc/self/ns/pid: %s", strerror(errno));
 		goto out;
 	}
-	skel->rodata->target_tgid = pid;
-	skel->rodata->pidns_dev = st.st_dev;
 	skel->rodata->pidns_ino = st.st_ino;
+	/* The task iterator runs on demand, not as an attached probe. */
+	bpf_program__set_autoattach(skel->progs.dump_tasks, false);
 
 	err = observer_bpf__load(skel);
 	if (!err)
@@ -163,12 +150,15 @@ int main(int argc, char **argv)
 		goto out;
 	}
 
+	/* After attach, so nothing that starts in between is missed. */
+	if (targets_init(&ts, skel, cfg.pids, cfg.npids))
+		goto out;
+
 	output_init(out);
-	print_meta(&cfg);
+	print_meta(&cfg, &ts);
 
 	install_signals();
-	pr_info("watching PID %d every %u ms; Ctrl-C to stop", pid,
-		cfg.interval_ms);
+	pr_info("sampling every %u ms; Ctrl-C to stop", cfg.interval_ms);
 
 	interval_ns = (__u64)cfg.interval_ms * 1000000ULL;
 	last = now_ns();
@@ -182,16 +172,9 @@ int main(int argc, char **argv)
 		/* Fixed deadlines: no drift from the time spent sampling. */
 		next += interval_ns;
 
-		err = read_totals(skel->maps.stats, percpu, ncpus, &cur);
 		now = now_ns();
-		if (err) {
-			pr_err("failed to read stats: %s", strerror(-err));
+		if (sample(&ts, percpu, ncpus, now - last))
 			goto out;
-		}
-		delta = cur;
-		stats_sub(&delta, &prev);
-		prev = cur;
-		print_sample(pid, now - last, &delta);
 		last = now;
 
 		if (end && next > end + interval_ns / 2)

@@ -1,0 +1,201 @@
+/*
+ * The set of observed processes. User space owns the list; the kernel
+ * side only sees the targets map (global tgid -> slot).
+ *
+ * PIDs on the command line are numbers in the observer's PID namespace,
+ * while BPF programs see global IDs. The iter/task program walks every
+ * task once and reports both, which is how a PID is translated.
+ */
+#include <errno.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <bpf/bpf.h>
+
+#include "obs.h"
+#include "observer.skel.h"
+
+int scan_tasks(struct observer_bpf *skel, struct task_rec **recs, size_t *n)
+{
+	struct bpf_link *link;
+	size_t len = 0, cap = 64 * sizeof(struct task_rec);
+	char *buf, *tmp;
+	ssize_t r;
+	int fd;
+
+	*recs = NULL;
+	*n = 0;
+
+	link = bpf_program__attach_iter(skel->progs.dump_tasks, NULL);
+	if (!link)
+		return -errno;
+	fd = bpf_iter_create(bpf_link__fd(link));
+	if (fd < 0) {
+		r = -errno;
+		bpf_link__destroy(link);
+		return r;
+	}
+
+	buf = malloc(cap);
+	if (!buf)
+		goto oom;
+	/* Records may be split across reads: collect bytes, parse at end. */
+	for (;;) {
+		if (cap - len < 4096) {
+			cap *= 2;
+			tmp = realloc(buf, cap);
+			if (!tmp)
+				goto oom;
+			buf = tmp;
+		}
+		r = read(fd, buf + len, cap - len);
+		if (r < 0 && errno == EINTR)
+			continue;
+		if (r < 0) {
+			r = -errno;
+			free(buf);
+			close(fd);
+			bpf_link__destroy(link);
+			return r;
+		}
+		if (r == 0)
+			break;
+		len += r;
+	}
+	close(fd);
+	bpf_link__destroy(link);
+
+	*recs = (struct task_rec *)buf;
+	*n = len / sizeof(struct task_rec);
+	return 0;
+
+oom:
+	free(buf);
+	close(fd);
+	bpf_link__destroy(link);
+	return -ENOMEM;
+}
+
+struct target *target_find(struct targets *ts, __u32 tgid)
+{
+	int i;
+
+	for (i = 0; i < ts->n; i++)
+		if (ts->list[i].tgid == tgid)
+			return &ts->list[i];
+	return NULL;
+}
+
+/* Register a process in user space and in the targets map. */
+struct target *target_add(struct targets *ts, __u32 tgid, pid_t pid,
+			  const char *comm)
+{
+	struct target_info info = {};
+	struct target *t;
+	int err;
+
+	t = target_find(ts, tgid);
+	if (t)
+		return t;
+	if (ts->n == MAX_TARGETS || ts->next_slot == MAX_TARGETS) {
+		pr_warn("too many targets, not observing PID %d", pid);
+		return NULL;
+	}
+
+	info.slot = ts->next_slot;
+	info.ns_tgid = pid;
+	err = bpf_map__update_elem(ts->skel->maps.targets, &tgid, sizeof(tgid),
+				   &info, sizeof(info), BPF_NOEXIST);
+	if (err) {
+		pr_err("cannot add PID %d to the targets map: %s", pid,
+		       strerror(-err));
+		return NULL;
+	}
+	ts->next_slot++;
+
+	t = &ts->list[ts->n++];
+	memset(t, 0, sizeof(*t));
+	t->tgid = tgid;
+	t->pid = pid;
+	t->slot = info.slot;
+	snprintf(t->comm, sizeof(t->comm), "%s", comm);
+	pr_info("observing PID %d (%s), global tgid %u, slot %u", pid, comm,
+		tgid, t->slot);
+	return t;
+}
+
+/*
+ * Resolve the command line PIDs and register them. Fails if any of them
+ * does not name a process: silently observing nothing helps nobody.
+ */
+int targets_init(struct targets *ts, struct observer_bpf *skel,
+		 const pid_t *pids, int npids)
+{
+	struct task_rec *recs;
+	size_t n, j;
+	int err, i;
+
+	memset(ts, 0, sizeof(*ts));
+	ts->skel = skel;
+
+	err = scan_tasks(skel, &recs, &n);
+	if (err) {
+		pr_err("task iterator failed: %s", strerror(-err));
+		return err;
+	}
+	pr_debug("task iterator returned %zu tasks", n);
+
+	for (i = 0; i < npids; i++) {
+		const struct task_rec *leader = NULL;
+
+		/* The group leader is the task whose tid equals its tgid. */
+		for (j = 0; j < n; j++) {
+			if (recs[j].ns_tgid == (__u32)pids[i] &&
+			    recs[j].tid == recs[j].tgid) {
+				leader = &recs[j];
+				break;
+			}
+		}
+		if (!leader) {
+			pr_err("no process with PID %d", pids[i]);
+			err = -ESRCH;
+			break;
+		}
+		if (!target_add(ts, leader->tgid, pids[i], leader->comm)) {
+			err = -ENOSPC;
+			break;
+		}
+	}
+
+	free(recs);
+	return err;
+}
+
+/* Sum the per-CPU copies of a target's counters. */
+int target_read(struct targets *ts, const struct target *t,
+		struct proc_stats *percpu, int ncpus, struct proc_stats *total)
+{
+	const __u64 *w;
+	__u64 *sum = (__u64 *)total;
+	size_t i;
+	int cpu, err;
+
+	/*
+	 * A per-CPU lookup fills one value per possible CPU, so the buffer
+	 * holds ncpus entries (each padded to 8 bytes; struct proc_stats is
+	 * all __u64, so sizeof() already is).
+	 */
+	err = bpf_map__lookup_elem(ts->skel->maps.stats, &t->slot,
+				   sizeof(t->slot), percpu,
+				   ncpus * sizeof(*percpu), 0);
+	if (err)
+		return err;
+
+	memset(total, 0, sizeof(*total));
+	for (cpu = 0; cpu < ncpus; cpu++) {
+		w = (const __u64 *)&percpu[cpu];
+		for (i = 0; i < PROC_STATS_WORDS; i++)
+			sum[i] += w[i];
+	}
+	return 0;
+}

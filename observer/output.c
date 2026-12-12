@@ -134,7 +134,7 @@ void jw_begin_event(const char *event)
 	jw_str("event", event);
 }
 
-void print_meta(const struct obs_config *cfg)
+void print_meta(const struct obs_config *cfg, const struct targets *ts)
 {
 	static const __u64 syscall_bounds[] = {10, 100, 1000, 10000};
 	__u64 lat_bounds[LAT_BUCKETS - 1];
@@ -158,13 +158,18 @@ void print_meta(const struct obs_config *cfg)
 	jw_u64_array("latency_histogram_bounds_us", lat_bounds,
 		     LAT_BUCKETS - 1);
 	jw_arr_begin("targets");
-	for (i = 0; i < cfg->npids; i++)
-		jw_i64(NULL, cfg->pids[i]);
+	for (i = 0; i < ts->n; i++) {
+		jw_obj_begin(NULL);
+		jw_i64("pid", ts->list[i].pid);
+		jw_str("comm", ts->list[i].comm);
+		jw_obj_end();
+	}
 	jw_arr_end();
 	jw_end();
 }
 
-void print_sample(pid_t pid, __u64 elapsed_ns, const struct proc_stats *s)
+void print_sample(const struct target *t, __u64 elapsed_ns,
+		  const struct proc_stats *s)
 {
 	unsigned long long calls = 0;
 	int b;
@@ -174,7 +179,8 @@ void print_sample(pid_t pid, __u64 elapsed_ns, const struct proc_stats *s)
 		calls += s->syscall_hist[b];
 
 	jw_begin_event("sample");
-	jw_i64("pid", pid);
+	jw_i64("pid", t->pid);
+	jw_str("comm", t->comm);
 	jw_u64("interval_ms", (elapsed_ns + 500000) / 1000000);
 	jw_u64("syscall_count", calls);
 	jw_u64("syscall_errors", s->syscall_errors);

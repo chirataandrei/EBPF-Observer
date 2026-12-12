@@ -59,6 +59,7 @@ cc_binary(
         "obs.h",
         "observer.h",
         "output.c",
+        "targets.c",
     ],
     copts = [
         "-Wall",

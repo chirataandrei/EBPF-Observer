@@ -25,6 +25,28 @@ struct obs_config {
 	int npids;
 };
 
+/* One observed process. */
+struct target {
+	/* Global tgid: key of the targets map. */
+	__u32 tgid;
+	/* PID in the observer's namespace: what the JSON shows. */
+	pid_t pid;
+	/* Index into the per-CPU stats array. */
+	__u32 slot;
+	char comm[OBS_COMM_LEN];
+	/* Counters at the previous sample. */
+	struct proc_stats prev;
+};
+
+struct observer_bpf;
+
+struct targets {
+	struct observer_bpf *skel;
+	struct target list[MAX_TARGETS];
+	int n;
+	__u32 next_slot;
+};
+
 /* log.c: levels, from most to least severe */
 enum { L_ERR, L_WARN, L_INFO, L_DEBUG, L_TRACE };
 
@@ -43,6 +65,16 @@ int parse_pid(const char *str, pid_t *pid);
 int parse_args(int argc, char **argv, struct obs_config *cfg);
 void usage(FILE *f, const char *prog);
 
+/* targets.c */
+int scan_tasks(struct observer_bpf *skel, struct task_rec **recs, size_t *n);
+int targets_init(struct targets *ts, struct observer_bpf *skel,
+		 const pid_t *pids, int npids);
+struct target *target_find(struct targets *ts, __u32 tgid);
+struct target *target_add(struct targets *ts, __u32 tgid, pid_t pid,
+			  const char *comm);
+int target_read(struct targets *ts, const struct target *t,
+		struct proc_stats *percpu, int ncpus, struct proc_stats *total);
+
 /* output.c: JSON Lines writer */
 #define SCHEMA_VERSION 2
 
@@ -60,7 +92,8 @@ void jw_dbl(const char *key, double v, int decimals);
 void jw_str(const char *key, const char *v);
 void jw_u64_array(const char *key, const __u64 *v, int n);
 
-void print_meta(const struct obs_config *cfg);
-void print_sample(pid_t pid, __u64 elapsed_ns, const struct proc_stats *s);
+void print_meta(const struct obs_config *cfg, const struct targets *ts);
+void print_sample(const struct target *t, __u64 elapsed_ns,
+		  const struct proc_stats *s);
 
 #endif /* OBS_H */
