@@ -31,6 +31,10 @@ __u32 spawn_flags;
 
 /* Keep the per-syscall table (--per-syscall); set before load. */
 const volatile bool per_syscall;
+/* The block_io_start program is loaded and gives requests their owner. */
+const volatile bool rq_owner_at_start;
+/* Keep I/O totals per descriptor (--per-fd); set before load. */
+const volatile bool per_fd;
 /* Record the user stack of slow syscalls (--stacks); set before load. */
 const volatile bool want_stacks;
 /*
@@ -90,6 +94,14 @@ struct {
 	__type(key, __u32);
 	__type(value, struct rss_info);
 } rss SEC(".maps");
+
+/* I/O per descriptor of the targets; old entries make room for new. */
+struct {
+	__uint(type, BPF_MAP_TYPE_LRU_HASH);
+	__uint(max_entries, MAX_FD_ENTRIES);
+	__type(key, struct fd_key);
+	__type(value, struct fd_stat);
+} fd_stats SEC(".maps");
 
 /* Block requests between issue and completion: request -> issue time. */
 struct {
@@ -260,6 +272,7 @@ int on_sys_enter(struct trace_event_raw_sys_enter *ctx)
 		return 0;
 	}
 	st->sc_nr = ctx->id;
+	st->sc_fd = ctx->args[0];
 	st->sc_blocked_ns = 0;
 	st->sc_runnable_ns = 0;
 	st->sc_switches = 0;
@@ -297,7 +310,7 @@ int on_sys_exit(struct trace_event_raw_sys_exit *ctx)
 	s->syscall_hist[duration_bucket(dur)]++;
 	if (ctx->ret < 0)
 		s->syscall_errors++;
-	count_io(s, st->sc_nr, dur, ctx->ret);
+	count_io(s, t->slot, st, dur, ctx->ret);
 	if (per_syscall)
 		count_syscall(s, t->slot, st->sc_nr, dur, ctx->ret < 0);
 	if (event_ns && dur >= event_ns)

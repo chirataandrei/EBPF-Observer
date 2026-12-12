@@ -134,9 +134,9 @@ struct thread_state {
 	__u32 slot;
 	/* Entry time of the syscall in progress, 0 if none. */
 	__u64 sc_enter_ns;
-	/* Number of the syscall in progress. */
+	/* Number and first argument of the syscall in progress. */
 	__u32 sc_nr;
-	__u32 _pad;
+	__s32 sc_fd;
 	/*
 	 * What happened to the syscall in progress (reset at entry): time
 	 * blocked and time runnable while it was off the CPU, and how many
@@ -173,6 +173,33 @@ struct thread_state {
 
 struct rss_info {
 	__u64 bytes[RSS_KINDS];
+};
+
+/*
+ * Per-descriptor I/O (fd_stats map, --per-fd). The inode is part of the
+ * key, so a descriptor number that is closed and reused for another file
+ * starts a new entry instead of continuing the old one.
+ */
+#define MAX_FD_ENTRIES 4096
+#define OBS_FD_NAME_LEN 32
+
+struct fd_key {
+	__u32 slot;
+	__s32 fd;
+	__u64 ino;
+};
+
+/* Cumulative; updated with atomic adds (threads share descriptors). */
+struct fd_stat {
+	__u64 read_bytes;
+	__u64 write_bytes;
+	__u64 read_ops;
+	__u64 write_ops;
+	/* Inode mode: the file type bits tell file, socket or pipe. */
+	__u32 mode;
+	__u32 _pad;
+	/* Last path component of a file; the protocol for a socket. */
+	char name[OBS_FD_NAME_LEN];
 };
 
 /* Value of the rq_start map, keyed by the address of the request. */

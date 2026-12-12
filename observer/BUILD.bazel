@@ -86,6 +86,7 @@ cc_binary(
     srcs = [
         "cli.c",
         "events.c",
+        "fds.c",
         "io.c",
         "log.c",
         "main.c",

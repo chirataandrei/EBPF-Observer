@@ -44,6 +44,10 @@ static const char usage_text[] =
 	"(default off)\n"
 	"      --stacks          add the user stack to slow syscalls and "
 	"alerts\n"
+	"      --per-fd K        list the K descriptors (files, sockets, "
+	"pipes)\n"
+	"                        with the most bytes read and written per\n"
+	"                        process and interval (default 4, 0: off)\n"
 	"\n"
 	"Cost of the observer:\n"
 	"      --self-stats      observer_stats line per interval: runs and "
@@ -97,6 +101,7 @@ int parse_args(int argc, char **argv, struct obs_config *cfg)
 		OPT_SLOW_US,
 		OPT_ALERT_US,
 		OPT_STACKS,
+		OPT_PER_FD,
 		OPT_SELF_STATS,
 		OPT_NO_SCHED,
 	};
@@ -106,6 +111,7 @@ int parse_args(int argc, char **argv, struct obs_config *cfg)
 		{"slow-us", required_argument, NULL, OPT_SLOW_US},
 		{"alert-us", required_argument, NULL, OPT_ALERT_US},
 		{"stacks", no_argument, NULL, OPT_STACKS},
+		{"per-fd", required_argument, NULL, OPT_PER_FD},
 		{"self-stats", no_argument, NULL, OPT_SELF_STATS},
 		{"no-sched", no_argument, NULL, OPT_NO_SCHED},
 		{"interval", required_argument, NULL, 'i'},
@@ -128,6 +134,7 @@ int parse_args(int argc, char **argv, struct obs_config *cfg)
 	cfg->per_syscall = 8;
 	cfg->top = 5;
 	cfg->slow_us = 1000;
+	cfg->per_fd = 4;
 
 	while ((opt = getopt_long(argc, argv, "+i:d:to:l:vqh", longopts,
 				  NULL)) != -1) {
@@ -193,6 +200,14 @@ int parse_args(int argc, char **argv, struct obs_config *cfg)
 			break;
 		case OPT_STACKS:
 			cfg->stacks = true;
+			break;
+		case OPT_PER_FD:
+			if (parse_uint(optarg, 0, MAX_FD_ENTRIES, &val)) {
+				fprintf(stderr, "invalid --per-fd: %s\n",
+					optarg);
+				return -1;
+			}
+			cfg->per_fd = val;
 			break;
 		case OPT_SELF_STATS:
 			cfg->self_stats = true;

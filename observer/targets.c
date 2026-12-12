@@ -440,6 +440,7 @@ void target_remove(struct targets *ts, struct target *t)
 			 t->pid);
 
 	syscalls_forget(ts, t);
+	fds_forget(ts, t);
 	pr_debug("no longer observing PID %d", t->pid);
 	*t = ts->list[--ts->n];
 }

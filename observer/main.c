@@ -104,8 +104,10 @@ static int sample(struct targets *ts, struct proc_stats *percpu, int ncpus,
 	if (!ts->cfg->no_sched)
 		targets_add_inflight(ts, cur);
 	err = syscalls_sample(ts);
+	if (!err)
+		err = fds_sample(ts);
 	if (err) {
-		pr_err("failed to read the per-syscall table: %s",
+		pr_err("failed to read the per-syscall or per-fd table: %s",
 		       strerror(-err));
 		return err;
 	}
@@ -276,8 +278,14 @@ int main(int argc, char **argv)
 	skel->rodata->pidns_ino = st.st_ino;
 	skel->rodata->per_syscall = cfg.per_syscall > 0;
 	skel->rodata->want_stacks = cfg.stacks;
+	skel->rodata->per_fd = cfg.per_fd > 0;
 	skel->rodata->page_size = sysconf(_SC_PAGESIZE);
 	faults_prepare(skel, &cfg);
+	/* Since Linux 6.5; without it the issuing task owns the request. */
+	if (libbpf_find_vmlinux_btf_id("block_io_start", BPF_TRACE_RAW_TP) > 0)
+		skel->rodata->rq_owner_at_start = true;
+	else
+		bpf_program__set_autoload(skel->progs.on_io_start, false);
 	/* The task iterator runs on demand, not as an attached probe. */
 	bpf_program__set_autoattach(skel->progs.dump_tasks, false);
 	if (cfg.no_sched) {

@@ -4,6 +4,7 @@
  */
 #include <string.h>
 #include <time.h>
+#include <sys/stat.h>
 #include <sys/utsname.h>
 
 #include "obs.h"
@@ -195,6 +196,7 @@ void print_meta(const struct obs_config *cfg, const struct targets *ts)
 	jw_u64_array("latency_histogram_bounds_us", lat_bounds,
 		     LAT_BUCKETS - 1);
 	jw_u64("per_syscall", cfg->per_syscall);
+	jw_u64("per_fd", cfg->per_fd);
 	jw_u64("top_slow_syscalls", cfg->top);
 	jw_u64("slow_syscall_threshold_us", cfg->top ? cfg->slow_us : 0);
 	jw_u64("alert_threshold_us", cfg->alert_us);
@@ -305,6 +307,50 @@ static void print_mem(const struct targets *ts, const struct target *t,
 	jw_u64("rss_shmem_bytes", rss[RSS_SHMEM]);
 }
 
+static const char *fd_type(__u32 mode)
+{
+	switch (mode & S_IFMT) {
+	case S_IFREG:
+		return "file";
+	case S_IFSOCK:
+		return "socket";
+	case S_IFIFO:
+		return "pipe";
+	case S_IFCHR:
+		return "char";
+	case S_IFBLK:
+		return "block";
+	case S_IFDIR:
+		return "dir";
+	default:
+		return "other";
+	}
+}
+
+/* The descriptors that carried the interval's I/O, most bytes first. */
+static void print_fds(const struct target *t, unsigned int k)
+{
+	const struct fd_row *r;
+	int i;
+
+	jw_arr_begin("io");
+	for (i = 0; i < t->n_fd_rows && i < (int)k; i++) {
+		r = &t->fd_rows[i];
+		jw_obj_begin(NULL);
+		jw_i64("fd", r->key.fd);
+		jw_str("type", fd_type(r->io.mode));
+		jw_u64("ino", r->key.ino);
+		if (r->io.name[0])
+			jw_str("name", r->io.name);
+		jw_u64("read_bytes", r->io.read_bytes);
+		jw_u64("read_operations", r->io.read_ops);
+		jw_u64("write_bytes", r->io.write_bytes);
+		jw_u64("write_operations", r->io.write_ops);
+		jw_obj_end();
+	}
+	jw_arr_end();
+}
+
 /* I/O of the interval: syscall level, then block device level. */
 static void print_io(const struct proc_stats *s)
 {
@@ -344,6 +390,8 @@ void print_sample(const struct targets *ts, const struct target *t,
 		print_sched(t, elapsed_ns, s);
 	print_mem(ts, t, s);
 	print_io(s);
+	if (ts->cfg->per_fd)
+		print_fds(t, ts->cfg->per_fd);
 
 	if (ts->cfg->per_syscall)
 		print_syscalls(t, ts->cfg->per_syscall);

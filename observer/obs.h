@@ -34,6 +34,8 @@ struct obs_config {
 	unsigned long slow_us;
 	/* latency_alert for syscalls at least this long (0: off). */
 	unsigned long alert_us;
+	/* Descriptors listed per process and interval (0: no table). */
+	unsigned int per_fd;
 	/* Record user stacks of slow syscalls. */
 	bool stacks;
 	/* Report what the observer itself costs (observer_stats lines). */
@@ -58,6 +60,13 @@ struct sc_prev {
 	__u64 count;
 	__u64 errors;
 	__u64 total_ns;
+};
+
+/* One descriptor's I/O in the interval being reported. */
+struct fd_row {
+	struct fd_key key;
+	/* Interval values; mode and name as in the map. */
+	struct fd_stat io;
 };
 
 /* A slow syscall, as kept for the slowest_syscalls list. */
@@ -96,6 +105,10 @@ struct target {
 	/* This interval's syscalls, sorted by total time. */
 	struct sc_row *sc_rows;
 	int n_sc_rows;
+	/* This interval's descriptors with I/O, most bytes first. */
+	struct fd_row *fd_rows;
+	int n_fd_rows;
+	int cap_fd_rows;
 	/* This interval's slowest syscalls (cfg->top entries), slowest first. */
 	struct slow_rec *slow;
 	int n_slow;
@@ -162,6 +175,8 @@ struct ring_buffer *events_open(struct targets *ts, int map_fd);
 /* io.c */
 int io_init(struct observer_bpf *skel);
 int blkdevs_sample(struct targets *ts);
+int fds_sample(struct targets *ts);
+void fds_forget(struct targets *ts, struct target *t);
 
 /* selfstats.c */
 int selfstats_init(struct bpf_object *obj);
