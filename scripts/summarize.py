@@ -9,6 +9,11 @@ holds several processes gets one row per process.
 
 Seconds with no syscalls (before the workload starts, after it ends) are
 dropped, so the averages describe the time the process was working.
+
+The scheduler table (files that have cpu_percent) uses every sample: a
+CPU-bound process may make no syscalls at all. Rates are per second of
+observed time; the last sample of a process that exited covers a partial
+interval, which pulls the averages of short runs down a little.
 """
 import glob
 import json
@@ -58,6 +63,29 @@ def summarize(rows):
     }
 
 
+def sched_summary(rows):
+    """Scheduler metrics per second of observed time, or None (schema 1)."""
+    if not rows or "cpu_percent" not in rows[0]:
+        return None
+    secs = sum(r["interval_ms"] for r in rows) / 1000
+    if not secs:
+        return None
+
+    def rate(key):
+        return sum(r[key] for r in rows) / secs
+
+    return {
+        "cpu_time_ms": rows[-1]["cpu_time_ms"],
+        "cpu_percent": sum(r["cpu_percent"] * r["interval_ms"]
+                           for r in rows) / secs / 1000,
+        "vol": rate("voluntary_context_switches"),
+        "invol": rate("involuntary_context_switches"),
+        "migr": rate("cpu_migrations"),
+        "runnable": rate("runnable_delay_ms"),
+        "blocked": rate("off_cpu_blocked_ms"),
+    }
+
+
 def split_name(path):
     # <workload>-<ipc>-<role>.json, the workload name may contain '-'
     stem = os.path.basename(path)[: -len(".json")]
@@ -79,12 +107,13 @@ def main():
             label = role
             if len(groups) > 1:
                 label = f"{role}:{rows[0].get('comm', pid)}"
-            data.append((workload, ipc, label, summarize(rows)))
+            data.append((workload, ipc, label, summarize(rows),
+                         sched_summary(rows)))
 
     print("| workload | ipc | role | active s | total calls | calls/s "
           "| errors | unmatched | start fail |")
     print("|---|---|---|--:|--:|--:|--:|--:|--:|")
-    for w, ipc, role, s in data:
+    for w, ipc, role, s, _ in data:
         print(f"| {w} | {ipc} | {role} | {s['active']} | {s['total']} "
               f"| {s['per_sec']:.0f} | {s['errors']} | {s['unmatched']} "
               f"| {s['start_fail']} |")
@@ -94,10 +123,25 @@ def main():
     print()
     print("| workload | ipc | role | " + " | ".join(BUCKETS) + " |")
     print("|---|---|---|" + "--:|" * len(BUCKETS))
-    for w, ipc, role, s in data:
+    for w, ipc, role, s, _ in data:
         n = sum(s["hist"])
         pct = [f"{100 * v / n:.2f}" if n else "-" for v in s["hist"]]
         print(f"| {w} | {ipc} | {role} | " + " | ".join(pct) + " |")
+
+    sched = [(w, ipc, role, c) for w, ipc, role, _, c in data if c]
+    if not sched:
+        return
+    print()
+    print("Scheduler (per second of observed time)")
+    print()
+    print("| workload | ipc | role | cpu_time_ms | cpu % | voluntary/s "
+          "| involuntary/s | migrations/s | runnable ms/s | blocked ms/s |")
+    print("|---|---|---|--:|--:|--:|--:|--:|--:|--:|")
+    for w, ipc, role, c in sched:
+        print(f"| {w} | {ipc} | {role} | {c['cpu_time_ms']:.0f} "
+              f"| {c['cpu_percent']:.1f} | {c['vol']:.0f} "
+              f"| {c['invol']:.0f} | {c['migr']:.1f} "
+              f"| {c['runnable']:.1f} | {c['blocked']:.0f} |")
 
 
 if __name__ == "__main__":
