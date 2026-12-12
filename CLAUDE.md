@@ -12,6 +12,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 University assignment: build an eBPF observer (C + libbpf) that attaches to a PID and prints one JSON line per second describing that process from the kernel's point of view. Then use it to compare producer/consumer workloads over three IPC mechanisms and write `REPORT.md`. See `README.md` (tasks, grading) and `observer/README.md` (definitions and suggested tracepoints for bonus metrics).
 
+**Start here in a new session: `PROGRES.md`** (Romanian) says which bonus phases of `PLAN.md` are done, the working conventions (one `FAZAn.md` per phase, commit style), the quirks of this workspace (x86_64 userland on an arm64 kernel via Rosetta: kernel arch comes from `vmlinux.h`, strace/perf do not work) and what comes next.
+
 Assignment restrictions:
 - The observer must be C + eBPF + `libbpf`.
 - Do not read `/proc` for metrics that eBPF can collect.
