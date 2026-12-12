@@ -8,6 +8,8 @@
 char LICENSE[] SEC("license") = "Dual BSD/GPL";
 
 const volatile __u32 target_tgid;
+const volatile __u64 pidns_dev;
+const volatile __u64 pidns_ino;
 
 /* Syscall entry time per thread */
 struct {
@@ -24,9 +26,14 @@ struct {
 	__type(value, struct syscall_stats);
 } stats SEC(".maps");
 
-static __always_inline bool is_target(__u64 pid_tgid)
+/* target_tgid is a PID in the observer's PID namespace */
+static __always_inline bool is_target(void)
 {
-	return (pid_tgid >> 32) == target_tgid;
+	struct bpf_pidns_info ns;
+
+	if (bpf_get_ns_current_pid_tgid(pidns_dev, pidns_ino, &ns, sizeof(ns)))
+		return false;
+	return ns.tgid == target_tgid;
 }
 
 static __always_inline struct syscall_stats *this_cpu_stats(void)
@@ -56,7 +63,7 @@ int on_sys_enter(void *ctx)
 	__u64 ts;
 	struct syscall_stats *s;
 
-	if (!is_target(pid_tgid))
+	if (!is_target())
 		return 0;
 
 	ts = bpf_ktime_get_ns();
@@ -76,7 +83,7 @@ int on_sys_exit(struct trace_event_raw_sys_exit *ctx)
 	__u64 *start;
 	__u64 now;
 
-	if (!is_target(pid_tgid))
+	if (!is_target())
 		return 0;
 
 	now = bpf_ktime_get_ns();
@@ -104,7 +111,7 @@ int on_thread_exit(void *ctx)
 {
 	__u64 pid_tgid = bpf_get_current_pid_tgid();
 
-	if (is_target(pid_tgid))
+	if (is_target())
 		bpf_map_delete_elem(&syscall_start, &pid_tgid);
 	return 0;
 }

@@ -4,3 +4,6 @@ bazel-testlogs
 bazel-ebpf-observer
 bazel-*
 .claude/settings.local.json
+
+# generated test input for market-data-long
+market-data-long/updates.txt

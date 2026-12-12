@@ -6,6 +6,7 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <sys/stat.h>
 #include <linux/types.h>
 #include <bpf/libbpf.h>
 
@@ -113,6 +114,7 @@ int main(int argc, char **argv)
 	struct syscall_stats prev = {0}, cur, delta;
 	struct syscall_stats *percpu = NULL;
 	struct observer_bpf *skel = NULL;
+	struct stat st;
 	int ret = 1;
 	int ncpus;
 	pid_t pid;
@@ -141,7 +143,13 @@ int main(int argc, char **argv)
 		fprintf(stderr, "Failed to open BPF object\n");
 		goto out;
 	}
+	if (stat("/proc/self/ns/pid", &st)) {
+		perror("stat /proc/self/ns/pid");
+		goto out;
+	}
 	skel->rodata->target_tgid = pid;
+	skel->rodata->pidns_dev = st.st_dev;
+	skel->rodata->pidns_ino = st.st_ino;
 
 	err = observer_bpf__load(skel);
 	if (!err)
