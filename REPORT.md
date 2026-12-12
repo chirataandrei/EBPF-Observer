@@ -1,5 +1,7 @@
 # Raport: eBPF Market Data Observer
 
+**Autori:** Chirata Andrei, Nicolescu David
+
 Raportul are trei părți: cum au fost obținute datele, analiza cerută de enunț (secțiunea 3) și câte o secțiune pentru fiecare funcționalitate din lista de bonus (secțiunile 4–9), cu ce face, cum a fost măsurată, un exemplu de ieșire și ce arată. Limitele cunoscute sunt în secțiunea 10, iar cum am lucrat, inclusiv cum am folosit un LLM, în secțiunea 12.
 
 Exemplele JSON sunt rupte pe mai multe rânduri ca să poată fi citite; în fișiere, fiecare obiect e pe o singură linie.

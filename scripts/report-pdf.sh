@@ -44,7 +44,7 @@ body { margin: 0; max-width: none; padding: 0; }
 header#title-block-header { display: none; }
 
 .cover { height: 297mm; break-after: page; position: relative; }
-.cover .band { background: #0e3d7e; color: white; padding: 78mm 22mm 20mm; }
+.cover .band { background: #0e3d7e; color: white; padding: 74mm 22mm 16mm; }
 .cover .kind {
 	font-size: 10pt;
 	letter-spacing: 0.6mm;
@@ -53,6 +53,7 @@ header#title-block-header { display: none; }
 }
 .cover .title { font-size: 30pt; font-weight: bold; margin: 5mm 0 4mm; }
 .cover .sub { font-size: 12.5pt; line-height: 1.45; color: #dbe9fb; }
+.cover .authors { font-size: 12pt; font-weight: bold; margin-top: 12mm; }
 .cover .body { padding: 14mm 22mm 0; }
 .cover .body p { font-size: 10.5pt; margin: 0 0 3mm; }
 .cover table { margin-top: 8mm; font-size: 10pt; }
@@ -139,6 +140,7 @@ cat >"$tmp/cover.html" <<'COVER'
 <div class="sub">Un proces văzut din kernel, o linie JSON pe secundă,<br>
 și trei mecanisme IPC comparate cu ea: memorie partajată,<br>
 socket UNIX și socket TCP.</div>
+<div class="authors">Chirata Andrei · Nicolescu David</div>
 </div>
 <div class="body">
 <table>
