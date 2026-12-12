@@ -8,11 +8,19 @@
 #     cpu-load       stress-ng keeps every CPU busy while it runs
 #     slow-consumer  the consumer gets only a share of one CPU
 #                    (cgroup v2 cpu.max)
+#     burst          the scenarios workload sending in bursts: SC_BURST
+#                    messages, then a pause of SC_PAUSE_US; sampled every
+#                    100 ms so the bursts show
+#     multi-consumer the scenarios workload with SC_CONSUMERS consumers
 #   ipc:   shm | unix | net (default unix)
 #   role:  consumer | producer | both (default both)
-# Env:     SCENARIO_WORKLOAD  workload to run (default market-data-long)
+# Env:     SCENARIO_WORKLOAD  workload of the first three (default
+#                             market-data-long)
 #          STRESS_CPUS        stress-ng workers of cpu-load (default: nproc)
 #          CPU_QUOTA          slow-consumer: percent of one CPU (default 20)
+#          SC_*               parameters of the scenarios workload (see
+#                             scenarios/shared-libs/scenario.h); each
+#                             scenario has its own defaults
 #          OBSERVER_ARGS      extra observer options, as for run.sh
 # Output:  results/scenario-<scenario>-<ipc>-<role>.json
 
@@ -105,6 +113,17 @@ cpu-load)
 slow-consumer)
 	make_cgroup "${CPU_QUOTA:-20}"
 	export CONSUMER_CGROUP=$cgroup
+	;;
+burst)
+	workload=scenarios
+	export SC_MESSAGES=${SC_MESSAGES:-2000000}
+	export SC_BURST=${SC_BURST:-50000}
+	export SC_PAUSE_US=${SC_PAUSE_US:-250000}
+	export OBSERVER_ARGS=${OBSERVER_ARGS:--i 100}
+	;;
+multi-consumer)
+	workload=scenarios
+	export SC_CONSUMERS=${SC_CONSUMERS:-3}
 	;;
 *) usage ;;
 esac
