@@ -46,6 +46,7 @@ nconsumers=1
 if [ "$workload" = scenarios ]; then
 	[ "$ipc" != net ] || usage
 	nconsumers=${SC_CONSUMERS:-1}
+	[[ $nconsumers =~ ^[1-9][0-9]*$ ]] || usage
 fi
 
 case $ipc in
@@ -78,27 +79,42 @@ if [ "$workload" = scenarios ] && [ "${SC_APP:-0}" = 1 ]; then
 	app_args=(--app "$wbin/$prefix-$ipc-producer" --app "$wbin/$prefix-$ipc-consumer")
 fi
 results=${RESULTS_DIR:-$root/results}
-out=$results/${RUN_NAME:-$workload-$ipc-$role}.json
 mkdir -p "$results"
+results=$(cd "$results" && pwd)
+out=$results/${RUN_NAME:-$workload-$ipc-$role}.json
+pending=$(mktemp "$out.XXXXXX")
 
-pids=()
+declare -A children=()
 cleanup() {
-	kill "${pids[@]}" 2>/dev/null || true
-	# A consumer that is still stopped only sees the signal once it runs.
-	kill -CONT "${pids[@]}" 2>/dev/null || true
-	wait 2>/dev/null || true
+	if ((${#children[@]})); then
+		kill "${!children[@]}" 2>/dev/null || true
+		# Stopped children only handle the signal once they resume.
+		kill -CONT "${!children[@]}" 2>/dev/null || true
+		wait 2>/dev/null || true
+	fi
+	rm -f -- "$pending"
 }
 trap cleanup EXIT
 
-# shellcheck disable=SC2086 # OBSERVER_ARGS is a list of options
 start_observer() {
-	$sudo "$bin/observer/observer" ${OBSERVER_ARGS:-} "${app_args[@]}" "$@" >"$out" &
-	pids+=("$!")
-	# Its first line (meta) is written once it is attached.
+	local observer line
+	local -a args
+
+	read -r -a args <<<"${OBSERVER_ARGS:-}"
+	$sudo "$bin/observer/observer" "${args[@]}" "${app_args[@]}" "$@" >"$pending" &
+	observer=$!
+	children[$observer]=observer
+	# Only release the targets once the observer has flushed its meta line.
 	for _ in $(seq 250); do
-		[ -s "$out" ] && break
+		if IFS= read -r line <"$pending"; then
+			[[ $line == *'"event":"meta"'* ]] && return 0
+			break
+		fi
+		[ -d "/proc/$observer" ] || break
 		sleep 0.02
 	done
+	echo "Observer failed to attach (missing meta line)" >&2
+	return 1
 }
 
 # Start "$@" stopped, before its exec: it goes on at SIGCONT, once the
@@ -122,6 +138,10 @@ wait_stopped() {
 			[ "$state" = T ] && break
 			sleep 0.02
 		done
+		if [ "$state" != T ]; then
+			echo "PID $pid did not stop before attachment" >&2
+			return 1
+		fi
 	done
 }
 
@@ -135,7 +155,7 @@ else
 	start_stopped "$wbin/$prefix-$ipc-producer"
 fi
 producer=$!
-pids+=("$producer")
+children[$producer]=producer
 
 if [ "$role" = producer ]; then
 	wait_stopped "$producer"
@@ -152,11 +172,11 @@ for ((i = 0; i < nconsumers; i++)); do
 		start_stopped "$wbin/$prefix-$ipc-consumer"
 	fi
 	consumers+=("$!")
+	children[$!]=consumer
 	if [ -n "${CONSUMER_CGROUP:-}" ]; then
 		echo "$!" | $sudo tee "$CONSUMER_CGROUP/cgroup.procs" >/dev/null
 	fi
 done
-pids+=("${consumers[@]}")
 
 case $role in
 consumer)
@@ -173,9 +193,21 @@ both)
 esac
 [ "$role" = producer ] || kill -CONT "${consumers[@]}"
 
-# The observer stops by itself once every target has exited.
-wait "${consumers[@]}" "$producer" || true
-# Let the observer emit the last interval.
-sleep 1.5
+# Wait for the last sample even when the interval is longer than the workload.
+# Abort on the first failure so a blocked peer cannot keep the run alive.
+while ((${#children[@]})); do
+	if wait -n -p finished; then
+		unset 'children[$finished]'
+	else
+		status=$?
+		echo "${children[${finished:-0}]:-Child} failed (status $status)" >&2
+		exit "$status"
+	fi
+done
 
-echo "Observer output: $out ($(grep -c '"event":"sample"' "$out" || true) samples)"
+if ! samples=$(grep -c '"event":"sample"' "$pending"); then
+	echo "Observer produced no samples" >&2
+	exit 1
+fi
+mv -- "$pending" "$out"
+echo "Observer output: $out ($samples samples)"

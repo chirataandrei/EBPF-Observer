@@ -11,8 +11,9 @@
 #include <string.h>
 
 struct selfstat {
-	double cpu_ms;	     /* schedstat: time on a CPU */
-	double run_delay_ms; /* schedstat: time waiting on a run queue */
+	double cpu_ms;		 /* schedstat: time on a CPU */
+	double run_delay_ms;	 /* schedstat: time waiting on a run queue */
+	double sleep_overrun_ms; /* sleeper: elapsed minus requested sleep */
 	unsigned long long voluntary;
 	unsigned long long involuntary;
 	unsigned long long migrations;
@@ -60,10 +61,10 @@ static void selfstat_print(void)
 	fprintf(stderr,
 		"{\"selfstat\":1,\"cpu_ms\":%.3f,\"run_delay_ms\":%.3f,"
 		"\"voluntary\":%llu,\"involuntary\":%llu,"
-		"\"migrations\":%llu}\n",
+		"\"migrations\":%llu,\"sleep_overrun_ms\":%.3f}\n",
 		selfstat_total.cpu_ms, selfstat_total.run_delay_ms,
 		selfstat_total.voluntary, selfstat_total.involuntary,
-		selfstat_total.migrations);
+		selfstat_total.migrations, selfstat_total.sleep_overrun_ms);
 }
 
 #endif /* SELFSTAT_H */

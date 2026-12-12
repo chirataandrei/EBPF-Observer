@@ -160,14 +160,13 @@ def main():
             check(name, f"io[] {kind} {fname} {key}".replace("  ", " "),
                   got, want)
 
-        # dd prints three short messages besides the data.
+        # Suppress the status report so only the 1000 data writes count.
         name = "dd bs=4k count=1000 to /dev/null"
         samples, _, _ = run(["dd", "if=/dev/zero", "of=/dev/null", "bs=4k",
-                             "count=1000"], None, tmp)
-        check(name, "write_bytes", total(samples, "write_bytes"), 4096000,
-              abs_tol=300)
+                             "count=1000", "status=none"], None, tmp)
+        check(name, "write_bytes", total(samples, "write_bytes"), 4096000)
         check(name, "write_operations", total(samples, "write_operations"),
-              1000, abs_tol=5)
+              1000)
         # Nothing dd writes reaches a disk. Loading the program may read
         # a few pages of it when they are not in the page cache.
         check(name, "block_io_requests", total(samples, "block_io_requests"),

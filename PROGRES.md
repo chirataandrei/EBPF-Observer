@@ -129,7 +129,8 @@ Workload-ul `scenarios/` (binare `sc-unix-*`, `sc-shm-*`) e o copie configurabil
 - **Fiecare combinație din `results/` e rulată o singură dată;** overhead-ul are 5 rulări pe nivel.
 - **Ridicarea automată a pragului** de syscall-uri lente a fost testată doar oprind observer-ul cu `SIGSTOP` (fără asta, ring buffer-ul nu se umple aici).
 - **Prezența sondelor `--app` încetinește `sc-unix` chiar dacă marcajele nu sunt apelate;** cauza nu e stabilită ([FAZA5.md](FAZA5.md), „Limite cunoscute”).
-- **`runnable_delay_ms` iese peste `run_delay` al kernelului cu câțiva µs la fiecare trezire** (~7 µs aici, cu mașina liberă): kernelul nu numără așteptarea la o trezire pe un CPU liber. `scripts/validate-sched.py` acceptă până la 0,1 ms pe trezire ([FAZA6.md](FAZA6.md)). Dacă verificarea pică pe VM doar la această metrică, de comparat întâi diferența pe trezire.
+- **`runnable_delay_ms` poate depăși `run_delay` al kernelului cu câțiva µs la fiecare trezire** (~7 µs aici, cu mașina liberă). Kernelul poate omite așteptarea la o trezire pe un CPU liber. Pentru `sleeper`, testul măsoară independent cu cât depășește `nanosleep` durata cerută și folosește suma acestor depășiri ca limită pentru diferența la trezire. Pentru `spin` rămâne limita de 0,1 ms pe trezire.
+- **În QEMU cu emulare software**, poți rula `VALIDATE_SLEEP_MS=250 VALIDATE_DELAY_US=5000 scripts/validate.sh` pentru a reduce ponderea costului fiecărei treziri. În testele separate cu aceste pauze au trecut 38/38 verificări pentru planificare și 28/28 pentru aplicație (cu volume reduse de mesaje). Cu pauzele implicite, unele verificări de timp au eșuat în emulare. Pe VM-ul de curs se păstrează valorile implicite de 10 ms pentru `sleeper` și 1.000 µs pentru scenariul SHM.
 
 ## Ce urmează
 

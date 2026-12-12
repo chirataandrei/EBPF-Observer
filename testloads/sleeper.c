@@ -30,7 +30,7 @@ int main(int argc, char **argv)
 	long seconds = argc > 2 ? atol(argv[2]) : 5;
 	long work_us = argc > 3 ? atol(argv[3]) : 0;
 	struct timespec ts;
-	double end, stop;
+	double end, stop, before_sleep;
 	unsigned long i;
 
 	if (period_ms <= 0 || period_ms >= 1000 || seconds <= 0 ||
@@ -49,8 +49,12 @@ int main(int argc, char **argv)
 				sink += i;
 		ts.tv_sec = 0;
 		ts.tv_nsec = period_ms * 1000000L;
+		before_sleep = now_s();
 		while (nanosleep(&ts, &ts))
 			;
+		/* The wakeup-to-CPU delay fits inside the excess sleep time. */
+		selfstat_total.sleep_overrun_ms +=
+			(now_s() - before_sleep) * 1000 - period_ms;
 	}
 
 	selfstat_add_thread();

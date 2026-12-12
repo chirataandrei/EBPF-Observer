@@ -9,10 +9,10 @@ parameters that make the answers known in advance:
   SC_MARK_EVERY   one marker call in N
   SC_DELAY_US     processing time is the sleep; over shared memory the
                   backlog is the circular buffer (100 messages) and a
-                  message waits for that many to be processed
+                  message waits about 100 consumer cycles
   SC_CONSUMERS    over Unix sockets every consumer gets its share
 
-Usage: scripts/validate-app.py [BIN_DIR]   (run as root, after bazel build)
+Usage: scripts/validate-app.py [BIN_DIR [DELAY_US]]   (run as root, after bazel build)
 Prints a Markdown table; exits with 1 if any check fails.
 
 BIN_DIR holds the sc-* binaries (default bazel-bin/scenarios). They must
@@ -21,6 +21,7 @@ that run under emulation, and the observer refuses to try.
 """
 import json
 import os
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -102,6 +103,9 @@ def counts(test, prod, cons, expected):
 def main():
     bin_dir = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else
                               os.path.join(ROOT, "bazel-bin/scenarios"))
+    delay_us = int(sys.argv[2]) if len(sys.argv) > 2 else 1000
+    if not 1000 <= delay_us <= 5000:
+        sys.exit("DELAY_US must be between 1000 and 5000 for the 1–10 ms bucket")
 
     print("| test | metric | observer | expected | ok |")
     print("|---|---|---:|---:|:-:|")
@@ -118,31 +122,34 @@ def main():
     counts(test, prod, cons, n // 10)
 
     n = 3000
-    test = f"shm, {n} messages, SC_DELAY_US=1000"
+    test = f"shm, {n} messages, SC_DELAY_US={delay_us}"
     prod, cons = run(bin_dir, "shm",
-                     {"SC_MESSAGES": str(n), "SC_DELAY_US": "1000"})
+                     {"SC_MESSAGES": str(n), "SC_DELAY_US": str(delay_us)})
     counts(test, prod, cons, n)
     work = weighted_avg(cons[0], "processing_time_avg_us",
                         "processing_time_histogram_us")
     # The sleep, plus what it takes to fall asleep and wake up.
-    check(test, "processing_time_avg_us", work, 1000, 1500)
+    check(test, "processing_time_avg_us", work, delay_us, 1.5 * delay_us)
     check(test, "processing times of 1 ms .. 10 ms",
           sum(s["processing_time_histogram_us"][4] for s in cons[0]),
           0.98 * n, n)
     # The producer is far faster: the buffer stays full until the end.
-    depths = sorted(s["queue_depth"] for s in cons[0][:-1]
-                    if "queue_depth" in s)
+    depths = [s["queue_depth"] for s in cons[0][:-1] if "queue_depth" in s]
+    if not depths:
+        sys.exit(f"{test}: no queue depth samples")
     check(test, "queue_depth, median of the samples",
-          depths[len(depths) // 2], BUFFER_LIMIT - 5, BUFFER_LIMIT + 1)
-    check(test, "queue_depth, largest", depths[-1], BUFFER_LIMIT - 5,
+          statistics.median(depths), BUFFER_LIMIT - 5, BUFFER_LIMIT + 1)
+    check(test, "queue_depth, largest", max(depths), BUFFER_LIMIT - 5,
           BUFFER_LIMIT + 1)
-    # In a full buffer a message waits for the 101 before it (100 in the
-    # buffer, one in the producer's hands). The median over the samples:
-    # the first messages also waited for the consumer to start.
-    ratios = sorted(s["message_latency_avg_us"] / s["processing_time_avg_us"]
-                    for s in cons[0] if s["processing_time_avg_us"])
-    check(test, "message latency / processing time, median of the samples",
-          ratios[len(ratios) // 2], BUFFER_LIMIT - 2.0, BUFFER_LIMIT + 4.0)
+    # A cycle includes work, the next dequeue and probe overhead. Estimate
+    # its duration from throughput, excluding the initial fill and drain.
+    busy = [s for s in cons[0] if s["messages_started"]]
+    ratios = [s["message_latency_avg_us"] * s["messages_started"]
+              / (1000 * s["interval_ms"]) for s in busy[1:-1] if s["interval_ms"]]
+    if not ratios:
+        sys.exit(f"{test}: no complete consumer intervals")
+    check(test, "message latency / consumer cycle, median of the samples",
+          statistics.median(ratios), BUFFER_LIMIT - 2.0, BUFFER_LIMIT + 4.0)
 
     n = 300000
     test = f"unix, {n} messages, 3 consumers"

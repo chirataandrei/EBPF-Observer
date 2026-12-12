@@ -7,8 +7,8 @@ Only "sample" lines are used (schema 2 also has "meta" and event lines;
 schema 1 files have no "event" key and contain only samples). A file that
 holds several processes gets one row per process.
 
-Seconds with no syscalls (before the workload starts, after it ends) are
-dropped, so the averages describe the time the process was working.
+The syscall rate uses the elapsed time of intervals with completed calls.
+Schema 1 used one-second intervals. Diagnostics cover the entire run.
 
 The scheduler table (files that have cpu_percent) uses every sample: a
 CPU-bound process may make no syscalls at all. Rates are per second of
@@ -52,20 +52,21 @@ def by_process(rows):
 
 
 def summarize(rows):
-    active = [r for r in rows if r["syscall_count"] > 0]
-    total = sum(r["syscall_count"] for r in active)
+    active_ms = sum(r.get("interval_ms", 1000) for r in rows
+                    if r["syscall_count"] > 0)
+    total = sum(r["syscall_count"] for r in rows)
     hist = [0] * len(BUCKETS)
-    for r in active:
+    for r in rows:
         for i, v in enumerate(r["syscall_duration_histogram"]):
             hist[i] += v
     return {
         "samples": len(rows),
-        "active": len(active),
+        "active": active_ms / 1000,
         "total": total,
-        "per_sec": total / len(active) if active else 0,
-        "errors": sum(r["syscall_errors"] for r in active),
-        "unmatched": sum(r["unmatched_exits"] for r in active),
-        "start_fail": sum(r["start_failures"] for r in active),
+        "per_sec": total * 1000 / active_ms if active_ms else 0,
+        "errors": sum(r["syscall_errors"] for r in rows),
+        "unmatched": sum(r["unmatched_exits"] for r in rows),
+        "start_fail": sum(r["start_failures"] for r in rows),
         "hist": hist,
     }
 
@@ -163,7 +164,7 @@ def main():
         for pid, rows in groups.items():
             label = role
             if len(groups) > 1:
-                label = f"{role}:{rows[0].get('comm', pid)}"
+                label = f"{role}:{rows[-1].get('comm', pid)}"
             data.append((workload, ipc, label, summarize(rows),
                          sched_summary(rows), mem_io_summary(rows),
                          app_summary(rows)))
@@ -172,7 +173,7 @@ def main():
           "| errors | unmatched | start fail |")
     print("|---|---|---|--:|--:|--:|--:|--:|--:|")
     for w, ipc, role, s, _, _, _ in data:
-        print(f"| {w} | {ipc} | {role} | {s['active']} | {s['total']} "
+        print(f"| {w} | {ipc} | {role} | {s['active']:.3f} | {s['total']} "
               f"| {s['per_sec']:.0f} | {s['errors']} | {s['unmatched']} "
               f"| {s['start_fail']} |")
 

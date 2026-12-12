@@ -330,13 +330,13 @@ Acestea sunt **așteptări**, nu rezultate. Raportul trebuie să le confirme sau
     ├─ io-net-producer &         → PID P   (creează socket-ul, așteaptă accept)
     ├─ sleep 0.5
     ├─ ( kill -STOP $BASHPID; exec io-net-consumer ) &   → PID C, oprit înainte de exec
-    ├─ sudo observer C > results/io-intensive-net-consumer.json &
+    ├─ sudo observer C > fișier temporar în results/ &
     ├─ așteaptă linia meta       (observer-ul o scrie după ce s-a atașat)
     ├─ kill -CONT C                       (consumer-ul pornește, deja observat)
     │
-    ├─ wait C P                           (până se termină workload-ul)
-    ├─ sleep 1.5                          (observer-ul scrie ultimul interval și iese singur)
-    └─ trap EXIT → kill pentru ce a mai rămas
+    ├─ wait -n                            (pentru fiecare proces, inclusiv observer-ul)
+    ├─ verifică dacă există eșantioane
+    └─ mută fișierul temporar în results/io-intensive-net-consumer.json
 ```
 
 ```mermaid
@@ -359,13 +359,17 @@ sequenceDiagram
     end
     loop fiecare interval
         O->>K: citește map-urile
-        O->>R: linii JSON → results/*.json
+        O->>R: linii JSON în fișierul temporar
     end
     C-->>R: exit
+    P-->>R: exit
     O-->>R: iese singur după ultimul eșantion
+    R->>R: verifică eșantioanele și salvează rezultatul în results/
 ```
 
 **De ce pornește oprit procesul observat.** Atașarea durează ~0,3 s, iar `market-data` își termină cele 100 de mesaje în câteva milisecunde: atașat după pornire, observer-ul nu mai găsea procesul. Procesul observat (consumer-ul, producer-ul sau amândoi, după rol) e pornit într-un subshell care își trimite singur `SIGSTOP` înainte de `exec`. `run.sh` îi dă `SIGCONT` abia după ce observer-ul a scris linia `meta`. Fișierul acoperă astfel procesul de la prima instrucțiune până la ieșire, fără `unmatched_exits`. Prețul: timpul petrecut oprit apare ca timp off-CPU blocat în primul eșantion (~50 ms; ~550 ms la rolul `both`, unde consumer-ul așteaptă și cele 0,5 s lăsate producer-ului).
+
+La o eroare de pornire, la terminarea cu eroare a unui proces sau în lipsa eșantioanelor, scriptul întoarce un cod nenul și păstrează rezultatul anterior.
 
 Cu rolul `both`, observer-ul primește ambele PID-uri și scrie câte o linie `sample` pentru fiecare proces. Variabilele de mediu (`OBSERVER_ARGS`, `RUN_NAME`, `RESULTS_DIR`, `CONSUMER_CGROUP`, `WORKLOAD_BIN`, `SC_*`) sunt descrise în antetul scriptului.
 

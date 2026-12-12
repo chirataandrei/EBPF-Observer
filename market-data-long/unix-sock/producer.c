@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>
+#include <string.h>
 #include <unistd.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -62,28 +63,15 @@ int main(void)
 	unsigned int counter = 0;
 
 	while (fgets(line, MAX_LINE_LEN, rd)) {
-		PacketData packet;
+		PacketData packet = {0};
+		const char *space = strchr(line, ' ');
 
-		memset(&packet, 0, sizeof(packet));
-
-		int i = 0;
-
-		while (line[i] != ' ') {
-			packet.symbol[i] = line[i];
-			i++;
-		}
-
-		packet.symbol[i] = '\0';
-		char number[33];
-		int j = 0;
-
-		while (line[i] != '\n') {
-			number[j] = line[i];
-			j++;
-			i++;
-		}
-		number[j] = '\0';
-		packet.price = atoi(number);
+		/* Older generated files end with a blank line. */
+		if (!space || space == line ||
+		    (size_t)(space - line) >= sizeof(packet.symbol))
+			continue;
+		memcpy(packet.symbol, line, space - line);
+		packet.price = atoi(space + 1);
 
 		/* Timestamp the update just before handing it to the socket. */
 		struct timespec timestamp;

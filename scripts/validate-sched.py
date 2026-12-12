@@ -7,10 +7,12 @@ program prints what the kernel recorded for its threads (/proc/thread-self
 schedstat and sched, read by the test program, never by the observer).
 This script sums the observer's samples, compares the two and also checks
 the expected shape of each test (cpu_percent, runnable delay, ...).
-The runnable delay may be above the kernel's run_delay by a small gap per
-wakeup (see WAKE_GAP_MS).
+For sleeper, the test program also measures how late it wakes up. This
+bounds the time between wakeup and scheduling that schedstat can miss.
 
-Usage: scripts/validate-sched.py [SECONDS]   (run as root, after bazel build)
+Usage: scripts/validate-sched.py [SECONDS [SLEEP_MS]]   (run as root, after bazel build)
+The default period is 10 ms. With software CPU emulation a longer period
+keeps the cost of each wakeup small relative to the work and sleep times.
 Prints a Markdown table; exits with 1 if any check fails.
 """
 
@@ -36,13 +38,12 @@ COMPARE = [
 # The kernel adds nothing to run_delay for a wakeup that makes the CPU
 # reschedule at once (an idle CPU, or a preempted task): the clock update
 # in schedule() is skipped right after the one made by the wakeup. The
-# observer times the real gap from sched_wakeup to the switch in, a few
-# microseconds each time, so it may be above the kernel by up to this much
-# per voluntary switch.
+# observer times the real gap from sched_wakeup to the switch in. For
+# programs without a measured sleep time, allow a small gap per wakeup.
 WAKE_GAP_MS = 0.1
 
 
-def run(cmd, seconds):
+def run(cmd):
     with tempfile.NamedTemporaryFile(suffix=".json") as out:
         proc = subprocess.run(
             [OBSERVER, "-q", "-o", out.name, "--"] + cmd,
@@ -64,13 +65,21 @@ def run(cmd, seconds):
     return total, self, middle
 
 
-def avg(samples, key):
-    return sum(s[key] for s in samples) / len(samples)
+def per_second(samples, key):
+    elapsed_ms = sum(s["interval_ms"] for s in samples)
+    if key == "cpu_percent":
+        return sum(s[key] * s["interval_ms"] for s in samples) / elapsed_ms
+    return sum(s[key] for s in samples) * 1000 / elapsed_ms
 
 
 def main():
     seconds = int(sys.argv[1]) if len(sys.argv) > 1 else 4
-    last_cpu = str(os.cpu_count() - 1)
+    period = int(sys.argv[2]) if len(sys.argv) > 2 else 10
+    if not 1 <= period < 1000:
+        sys.exit("SLEEP_MS must be between 1 and 999")
+    wakeups = 1000 / period
+    work_us = period * 200   # work for one fifth of the sleep time
+    last_cpu = str(max(os.sched_getaffinity(0)))
     spin = os.path.join(TESTS, "spin")
     sleeper = os.path.join(TESTS, "sleeper")
     # name, command, threads, expected shape: key -> (low, high) per second
@@ -83,9 +92,11 @@ def main():
          ["taskset", "-c", last_cpu, spin, "2", str(seconds)], 3,
          {"cpu_percent": (95, 101), "runnable_delay_ms": (900, 1010),
           "involuntary_context_switches": (50, 100000)}),
-        ("sleeper 10 ms", [sleeper, "10", str(seconds)], 1,
-         {"cpu_percent": (0, 1), "voluntary_context_switches": (80, 101)}),
-        ("sleeper 10 ms + 2 ms work", [sleeper, "10", str(seconds), "2000"],
+        (f"sleeper {period} ms", [sleeper, str(period), str(seconds)], 1,
+         {"cpu_percent": (0, 1),
+          "voluntary_context_switches": (0.8 * wakeups, wakeups + 1)}),
+        (f"sleeper {period} ms + {work_us / 1000:g} ms work",
+         [sleeper, str(period), str(seconds), str(work_us)],
          1, {"cpu_percent": (14, 18)}),
     ]
 
@@ -93,13 +104,16 @@ def main():
     print("| test | metric | observer | kernel | ok |")
     print("|---|---|---:|---:|:-:|")
     for name, cmd, nthreads, shape in tests:
-        total, self, middle = run(cmd, seconds)
+        total, self, middle = run(cmd)
         for okey, skey, abs_tol, rel_tol in COMPARE:
             o, k = total[okey], self[skey]
             tol = abs_tol + rel_tol * abs(k)
             ref = f"{k:.3f}"
             if okey == "runnable_delay_ms":
-                gap = WAKE_GAP_MS * self["voluntary"]
+                if cmd[0] == sleeper:
+                    gap = self["sleep_overrun_ms"]
+                else:
+                    gap = WAKE_GAP_MS * self["voluntary"]
                 ok = -tol <= o - k <= tol + gap
                 ref += f" (+0..{gap:.1f} wakeup gap)"
             else:
@@ -108,11 +122,12 @@ def main():
             print(f"| {name} | {okey} | {o:.3f} | {ref} | "
                   f"{'yes' if ok else 'NO'} |")
         for key, (lo, hi) in shape.items():
-            v = avg(middle, key)
+            v = per_second(middle, key)
             ok = lo <= v <= hi
             failed += not ok
-            print(f"| {name} | {key} per interval | {v:.1f} | "
-                  f"{lo}..{hi} | {'yes' if ok else 'NO'} |")
+            unit = "" if key == "cpu_percent" else " per second"
+            print(f"| {name} | {key}{unit} | {v:.1f} | "
+                  f"{lo:g}..{hi:g} | {'yes' if ok else 'NO'} |")
         # On or off the CPU, nothing else: per thread, the two add up to
         # the interval.
         v = sum(s["cpu_percent"] * s["interval_ms"] / 100 +

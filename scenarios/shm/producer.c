@@ -59,15 +59,15 @@ int main(void)
 	pthread_condattr_destroy(&condattr);
 
 	for (seq = 1; seq <= messages; seq++) {
-		sc_fill(&packet, seq);
-		sc_publish(&pace, seq);
-
 		pthread_mutex_lock(&info->mutex);
 
 		/* waiting while the buffer is full */
 		while (info->nrProduced - info->nrConsumed == BUFFER_LIMIT)
 			pthread_cond_wait(&info->cond, &info->mutex);
 
+		/* Timestamp and publish only when the message can enter the queue. */
+		sc_fill(&packet, seq);
+		sc_publish(&pace, seq);
 		info->packets[info->nrProduced % BUFFER_LIMIT] = packet;
 		info->nrProduced++;
 		pthread_cond_signal(&info->cond);

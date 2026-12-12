@@ -59,7 +59,7 @@ Toată lista de bonus din enunț e acoperită:
 | `io-intensive` pe disc real (secțiunile 3.3 și 7) | consumer-ul pornit de mână din `/var/tmp` | `results/disk/*.json` (3) |
 | overhead (secțiunea 8.3) | `scripts/overhead.py` | `results/overhead/overhead.json` |
 
-Tabelele din raport vin din `scripts/summarize.py results`, iar graficele din `scripts/plot.py results` (directorul `plots/`).
+Tabelele din raport vin din `scripts/summarize.py results`, iar graficele din `scripts/plot.py results` (directorul `plots/`). Pentru `calls/s`, scriptul împarte totalul la durata cumulată în secunde a intervalelor cu apeluri încheiate, calculată din `interval_ms`.
 
 `run.sh` pornește producer-ul, apoi consumer-ul, cu ieșirea standard în `/dev/null`, și atașează observer-ul la procesul ales. **Procesul observat pornește oprit** (`SIGSTOP` înainte de `exec`) și e lăsat să ruleze abia după ce observer-ul s-a atașat. Fiecare fișier acoperă deci procesul de la prima instrucțiune până la ieșire, iar totalurile de mai jos sunt pe toată viața procesului, inclusiv cele ~138 de syscall-uri de pornire și oprire (încărcarea programului și a bibliotecilor). Fără asta, `market-data` (100 de mesaje, ~10 ms) se termina înainte ca observer-ul să apuce să se atașeze. Toate fișierele au `unmatched_exits`, `start_failures` și `dropped_events` zero.
 
@@ -116,7 +116,7 @@ Din ce sunt făcute cifrele, după tabelul per syscall (`syscalls[]`, secțiunea
 
 **Socket-urile fac cele mai multe syscall-uri, iar `unix` și `net` sunt la egalitate.**
 
-- **La socket-uri, un mesaj costă un syscall de fiecare parte.** Producer-ul face un `sendto` pentru fiecare mesaj, consumer-ul un `recvfrom`: 3 000 001 și 3 000 002 la 3 000 000 de mesaje (apelul în plus al consumer-ului e cel care întoarce 0, la închiderea conexiunii). Kernelul e singurul drum între cele două procese, deci fiecare mesaj trebuie să intre în el o dată la trimitere și o dată la primire.
+- **La socket-uri, fiecare mesaj trece prin kernel la trimitere și la primire.** În rulările salvate, producer-ul a trimis cele 3 000 000 de actualizări și a interpretat greșit ultima linie goală drept încă un mesaj. De aici rezultă 3 000 001 apeluri `sendto` și 3 000 002 apeluri `recvfrom`, inclusiv cel care întoarce 0 la închiderea conexiunii. Generatorul actual scrie exact numărul cerut de actualizări, iar cele trei variante `market-data-long` ignoră linia goală din fișierele vechi.
 - **`unix` și `net` fac același număr de apeluri** (3 021 840 la consumer, identic), pentru că codul e același: `send_all` / `recv_all` pe câte un mesaj. Tipul socket-ului schimbă cât costă un apel, nu câte sunt. Diferența se vede în bytes: 96 003 139 citiți pe `unix` față de 81 003 134 pe `net`, adică exact 32 și 27 de bytes pe mesaj (structura `PacketData` e împachetată cu `#pragma pack` doar în varianta `net`).
 - **`shm` face de ~2,7 ori mai puține** (1,13 milioane față de 3,02 milioane la consumer) și niciunul nu transportă date: sunt apeluri `futex`, făcute doar când un proces trebuie să aștepte sau să-l trezească pe celălalt (secțiunea 3.2). La `market-data`, unde buffer-ul de 100 de locuri încape toate cele 100 de mesaje, `shm` nu face **niciun** syscall pentru transfer: 139 de apeluri față de 238, din care 101 sunt `recvfrom`.
 - **Restul apelurilor sunt aceleași la toate trei:** ~138 la pornire și oprire, 21 702 `write` (afișarea „Consumed N”, în blocuri de 4096 de bytes, pentru că ieșirea standard nu e un terminal) și, la producer, 6226 de `read` din fișierul de intrare.
@@ -340,9 +340,9 @@ Rezultatul de acum (observer / kernel), pe rulări de 4 secunde:
 | `sleeper` 10 ms | 24,18 / 23,89 | 372 / 372 | 46 / 46 | 30 / 30 | 4,94 / 2,19 |
 | `sleeper` 10 ms + 2 ms de lucru | 625,22 / 624,83 | 311 / 311 | 17 / 17 | 19 / 19 | 3,01 / 0,98 |
 
-Toate cele 38 de verificări trec: cele 25 de mai sus, forma pe intervale (100% și 200% CPU la `spin`, ~1000 ms/s runnable pentru două thread-uri pe un CPU, ~90 de comutări voluntare pe secundă la `sleeper`) și identitatea timp CPU + off-CPU.
+În containerul din secțiunea 2 au trecut toate cele 38 de verificări. Acestea acoperă cele 25 de comparații de mai sus, forma pe intervale (100% și 200% CPU la `spin`, ~1000 ms/s runnable pentru două thread-uri pe un CPU, ~90 de comutări voluntare pe secundă la `sleeper`) și identitatea timp CPU + off-CPU.
 
-**Numărătorile sunt identice, iar timpul de CPU diferă cu cel mult 4 ms pe rulare. Singura diferență de fond e explicată: `runnable_delay` la `sleeper`.** Acolo observer-ul raportează cu 2–3 ms mai mult decât kernelul, adică ~7 µs la fiecare trezire. Diferența nu e a observer-ului. Un script `bpftrace` separat, pe aceleași tracepoint-uri, arată că la 349 din 366 de treziri kernelul adaugă exact 0 la `run_delay`, deși între `sched_wakeup` și intrarea pe CPU trec 2–16 µs: când trezirea face CPU-ul să replanifice imediat (un CPU liber), kernelul refolosește ceasul citit la trezire și nu mai vede intervalul. Observer-ul măsoară timpul real dintre cele două evenimente. De aceea validarea acceptă la această metrică un plus de cel mult 0,1 ms pe trezire; unde thread-urile chiar stau la coadă (două pe un CPU), cele două cifre coincid (4006,55 față de 4006,49 ms).
+**Numărătorile sunt identice, iar timpul de CPU diferă cu cel mult 4 ms pe rulare. Singura diferență de fond e explicată: `runnable_delay` la `sleeper`.** Acolo observer-ul raportează cu 2–3 ms mai mult decât kernelul, adică ~7 µs la fiecare trezire. Diferența nu e a observer-ului. Un script `bpftrace` separat, pe aceleași tracepoint-uri, arată că la 349 din 366 de treziri kernelul adaugă exact 0 la `run_delay`, deși între `sched_wakeup` și intrarea pe CPU trec 2–16 µs: când trezirea face CPU-ul să replanifice imediat (un CPU liber), kernelul refolosește ceasul citit la trezire și nu mai vede intervalul. Observer-ul măsoară timpul real dintre cele două evenimente. La momentul măsurătorilor, testul admitea cel mult 0,1 ms în plus pentru fiecare trezire. Acum `sleeper` măsoară independent cât depășește `nanosleep` durata cerută. Testul folosește acest timp suplimentar ca limită pentru diferența la trezire.
 
 ### Exemplu
 
@@ -559,7 +559,7 @@ Toate cele 27 de verificări trec. Cele mai importante:
 | | `io[]`: socket `UNIX-STREAM`, bytes scriși / citiți | 32 000 / 32 000 | 32 000 / 32 000 |
 | `dd bs=4k count=1000` spre `/dev/null` | `write_bytes` | 4 096 100 | 4 096 000 |
 
-Micile diferențe în plus (40 de fault-uri, 643 de bytes citiți, 100 de bytes scriși) sunt încărcarea programului și mesajele lui de la final, pe care testul nu le numără, dar observer-ul le vede.
+În rularea din tabel, încărcarea programului și mesajele de stare au contribuit la diferențe. Testul actual rulează `dd` cu `status=none` și verifică exact 1000 de scrieri și 4 096 000 de bytes.
 
 ### Exemplu
 
@@ -875,7 +875,7 @@ void work_finish(uint64_t id);                      /* consumer: l-a terminat */
 
 **Cum a fost măsurat.** `scripts/validate-app.py` rulează `scenarios` sub observer de la prima instrucțiune, cu parametri care fac răspunsul cunoscut dinainte. În containerul de aici s-au folosit copii arm64 native ale binarelor (`/var/tmp/sc-native`), pentru că cele făcute de Bazel sunt x86_64.
 
-Toate cele 28 de verificări trec:
+În containerul din secțiunea 2 au trecut toate cele 28 de verificări.
 
 | test | metrică | observer | așteptat |
 |---|---|--:|--:|
@@ -888,7 +888,7 @@ Toate cele 28 de verificări trec:
 | | latența mesajului / timpul de procesare | 101,7 | 98 – 104 |
 | `unix`, 300 000 de mesaje, 3 consumatori | `messages_started` pe consumer | 100 000 / 100 000 / 100 000 | 100 000 |
 
-Testul cu `SC_DELAY_US=1000` pe `shm` leagă trei mărimi între ele: buffer-ul are 100 de locuri, deci coada stă la 101 (100 în buffer, unul în mâna producer-ului), iar un mesaj așteaptă procesarea celor 101 dinaintea lui, deci latența e de ~101 ori timpul de procesare.
+În rularea din tabel, producer-ul marca mesajul înainte să aștepte un loc liber. De aici rezultă coada de 101 la un buffer de 100. În varianta actuală `scenarios/shm`, producer-ul pune marcajul și timestamp-ul când are loc pentru mesaj. Testul compară latența cu durata unui ciclu complet al consumer-ului, calculată din durata intervalului și numărul de mesaje începute. Un ciclu include și preluarea următorului mesaj.
 
 Costul unui marcaj, măsurat în Faza 5 pe un binar nativ: 0,8 ns fără sondă și 178 ns cu sondă, din care 22–49 ns programul BPF, restul excepția de breakpoint.
 
@@ -957,7 +957,7 @@ Costul unui marcaj, măsurat în Faza 5 pe un binar nativ: 0,8 ns fără sondă 
 - **Maximum 256 de procese pe rulare.** Sloturile de statistici nu se refolosesc.
 - **Observer-ul încetinește toate procesele din sistem care fac multe syscall-uri,** nu doar ținta: tracepoint-urile `raw_syscalls` sunt globale (secțiunea 8.3).
 - **Histogramele conțin doar perioadele încheiate.** Un somn de 5 s apare în `off_cpu_time_ms` la fiecare eșantion, dar în `off_cpu_histogram_us` o singură dată, la final.
-- **Un syscall care se încheie chiar în timpul citirii tabelului per syscall poate fi numărat în intervalul următor.** Pe toată rularea, suma din `syscalls[]` e egală cu `syscall_count`.
+- **Un syscall care se încheie chiar în timpul citirii tabelului per syscall poate fi numărat în intervalul următor.** Comparația dintre suma din `syscalls[]` și `syscall_count` pe întreaga rulare cere toate tipurile de apeluri în fiecare interval. Implicit, tabelul păstrează doar primele opt.
 - **Pragul de syscall lent ridicat automat (la pierderi de evenimente) nu mai coboară** în timpul rulării.
 - **Stivele urmăresc lanțul de frame pointers** și arată doar partea din user space.
 - **RSS e aproximativ:** kernelul ține contoarele ca o valoare comună plus diferențe pe CPU, iar observer-ul vede doar valoarea comună. La 100 MB eroarea e sub 1%; o mapare de o pagină poate să nu apară deloc.

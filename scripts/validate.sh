@@ -9,6 +9,8 @@
 #                      the kernel's architecture)
 #        VALIDATE_DIR  directory on a local disk for the memory and I/O
 #                      tests (default /var/tmp)
+#        VALIDATE_SLEEP_MS and VALIDATE_DELAY_US select test timings
+#        (defaults 10 and 1000, e.g. 250 and 5000 under software emulation).
 # Output: one line per step (ok, FAILED or skipped) and the directory that
 #         holds the output of every step; exits with 1 if a step failed.
 #         results/ is not touched: the observed runs go to that directory.
@@ -85,11 +87,11 @@ else
 	skip format "clang-format is not installed"
 fi
 
-step validate-sched $sudo scripts/validate-sched.py
+step validate-sched $sudo scripts/validate-sched.py 4 "${VALIDATE_SLEEP_MS:-10}"
 step validate-mem-io $sudo scripts/validate-mem-io.py "${VALIDATE_DIR:-/var/tmp}"
 
 app_bin=${APP_BIN:-bazel-bin/scenarios}
-$sudo scripts/validate-app.py "$app_bin" >"$out/validate-app.log" 2>&1
+$sudo scripts/validate-app.py "$app_bin" "${VALIDATE_DELAY_US:-1000}" >"$out/validate-app.log" 2>&1
 case $? in
 0) echo "ok       validate-app" ;;
 *)
