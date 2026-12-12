@@ -17,6 +17,8 @@ static const char usage_text[] =
 	"  -i, --interval MS     sampling interval in ms (default 1000)\n"
 	"  -d, --duration SEC    stop after SEC seconds (default: run until\n"
 	"                        interrupted)\n"
+	"  -t, --tree            also observe the children of the processes,\n"
+	"                        present and future (a whole process tree)\n"
 	"  -o, --output FILE     write JSON to FILE instead of stdout\n"
 	"  -l, --log-file FILE   write diagnostics to FILE instead of stderr\n"
 	"  -v, --verbose         more diagnostics (-vv adds libbpf debug "
@@ -64,6 +66,7 @@ int parse_args(int argc, char **argv, struct obs_config *cfg)
 	static const struct option longopts[] = {
 		{"interval", required_argument, NULL, 'i'},
 		{"duration", required_argument, NULL, 'd'},
+		{"tree", no_argument, NULL, 't'},
 		{"output", required_argument, NULL, 'o'},
 		{"log-file", required_argument, NULL, 'l'},
 		{"verbose", no_argument, NULL, 'v'},
@@ -79,7 +82,7 @@ int parse_args(int argc, char **argv, struct obs_config *cfg)
 	cfg->interval_ms = 1000;
 	cfg->log_level = L_INFO;
 
-	while ((opt = getopt_long(argc, argv, "+i:d:o:l:vqh", longopts,
+	while ((opt = getopt_long(argc, argv, "+i:d:to:l:vqh", longopts,
 				  NULL)) != -1) {
 		switch (opt) {
 		case 'i':
@@ -97,6 +100,9 @@ int parse_args(int argc, char **argv, struct obs_config *cfg)
 				return -1;
 			}
 			cfg->duration_s = val;
+			break;
+		case 't':
+			cfg->tree = true;
 			break;
 		case 'o':
 			cfg->output = optarg;

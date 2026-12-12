@@ -37,6 +37,12 @@ static int handle_event(void *ctx, void *data, size_t size)
 		jw_dbl("lifetime_ms", e->exit.lifetime_ns / 1e6, 3);
 		jw_end();
 		break;
+	case EV_PROCESS_START:
+		begin_task_event("process_start", e);
+		jw_i64("parent_pid", e->fork.parent_ns_tgid);
+		jw_end();
+		target_track(ts, e->tgid, e->ns_tgid, e->fork.slot, e->comm);
+		break;
 	case EV_PROCESS_EXIT:
 		begin_task_event("process_exit", e);
 		jw_end();

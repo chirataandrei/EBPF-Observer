@@ -15,6 +15,12 @@ char LICENSE[] SEC("license") = "Dual BSD/GPL";
 /* Inode of the observer's PID namespace, set before load. */
 const volatile __u64 pidns_ino;
 
+/*
+ * Next free stats slot. Shared with user space through the mmap-ed .bss:
+ * both sides take slots with an atomic add, so they never collide.
+ */
+__u32 next_slot;
+
 /* Observed processes: global tgid -> slot and namespace PID. */
 struct {
 	__uint(type, BPF_MAP_TYPE_HASH);
@@ -217,23 +223,68 @@ new_event(__u32 type, struct task_struct *task, __u32 slot)
 }
 
 /*
+ * A child of a process followed with --tree becomes a target itself,
+ * from its first instruction: register it before it ever runs.
+ */
+static __always_inline void add_child(struct task_struct *parent,
+				      struct task_struct *child,
+				      const struct target_info *pt)
+{
+	struct target_info info = {};
+	struct thread_state init = {};
+	__u32 tgid = BPF_CORE_READ(child, tgid);
+	struct proc_stats *s;
+	struct event *e;
+
+	info.slot = __sync_fetch_and_add(&next_slot, 1);
+	if (info.slot >= MAX_TARGETS) {
+		/* Out of slots: the loss shows in the parent's stats. */
+		s = slot_stats(pt->slot);
+		if (s)
+			s->dropped_events++;
+		return;
+	}
+	info.ns_tgid = ns_pid_of(BPF_CORE_READ(child, thread_pid));
+	info.flags = pt->flags;
+	if (bpf_map_update_elem(&targets, &tgid, &info, BPF_NOEXIST))
+		return;
+
+	init.tgid = tgid;
+	init.slot = info.slot;
+	bpf_map_update_elem(&threads, &tgid, &init, BPF_NOEXIST);
+
+	e = new_event(EV_PROCESS_START, child, info.slot);
+	if (!e)
+		return;
+	e->fork.parent_ns_tgid =
+		ns_pid_of(BPF_CORE_READ(parent, group_leader, thread_pid));
+	e->fork.slot = info.slot;
+	bpf_ringbuf_submit(e, 0);
+}
+
+/*
  * A new task. For a thread of an observed process (same tgid as the
- * parent) create its state and emit thread_start.
+ * parent) create its state and emit thread_start; for a new process,
+ * follow it if the parent is observed with --tree.
  */
 SEC("tp_btf/sched_process_fork")
 int BPF_PROG(on_fork, struct task_struct *parent, struct task_struct *child)
 {
 	struct thread_state init = {};
+	__u32 ptgid = BPF_CORE_READ(parent, tgid);
 	__u32 tgid = BPF_CORE_READ(child, tgid);
 	__u32 tid = BPF_CORE_READ(child, pid);
 	struct target_info *t;
 	struct event *e;
 
-	if (tgid != BPF_CORE_READ(parent, tgid))
-		return 0; /* a new process, not a thread */
-	t = lookup_target(tgid);
+	t = lookup_target(ptgid);
 	if (!t)
 		return 0;
+	if (tgid != ptgid) {
+		if (t->flags & TARGET_TREE)
+			add_child(parent, child, t);
+		return 0;
+	}
 
 	init.tgid = tgid;
 	init.slot = t->slot;

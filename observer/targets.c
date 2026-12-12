@@ -86,9 +86,34 @@ struct target *target_find(struct targets *ts, __u32 tgid)
 	return NULL;
 }
 
-/* Register a process in user space and in the targets map. */
+/* Add a process the targets map already holds to the user-side list. */
+struct target *target_track(struct targets *ts, __u32 tgid, pid_t pid,
+			    __u32 slot, const char *comm)
+{
+	struct target *t;
+
+	t = target_find(ts, tgid);
+	if (t)
+		return t;
+	if (ts->n == MAX_TARGETS) {
+		pr_warn("too many targets, not reporting PID %d", pid);
+		return NULL;
+	}
+
+	t = &ts->list[ts->n++];
+	memset(t, 0, sizeof(*t));
+	t->tgid = tgid;
+	t->pid = pid;
+	t->slot = slot;
+	snprintf(t->comm, sizeof(t->comm), "%s", comm);
+	pr_info("observing PID %d (%s), global tgid %u, slot %u", pid, comm,
+		tgid, slot);
+	return t;
+}
+
+/* Register a process in the targets map and in the user-side list. */
 struct target *target_add(struct targets *ts, __u32 tgid, pid_t pid,
-			  const char *comm)
+			  const char *comm, __u32 flags)
 {
 	struct target_info info = {};
 	struct target *t;
@@ -97,13 +122,16 @@ struct target *target_add(struct targets *ts, __u32 tgid, pid_t pid,
 	t = target_find(ts, tgid);
 	if (t)
 		return t;
-	if (ts->n == MAX_TARGETS || ts->next_slot == MAX_TARGETS) {
+
+	/* The kernel takes slots from the same counter for new children. */
+	info.slot = __atomic_fetch_add(&ts->skel->bss->next_slot, 1,
+				       __ATOMIC_SEQ_CST);
+	if (info.slot >= MAX_TARGETS) {
 		pr_warn("too many targets, not observing PID %d", pid);
 		return NULL;
 	}
-
-	info.slot = ts->next_slot;
 	info.ns_tgid = pid;
+	info.flags = flags;
 	err = bpf_map__update_elem(ts->skel->maps.targets, &tgid, sizeof(tgid),
 				   &info, sizeof(info), BPF_NOEXIST);
 	if (err) {
@@ -111,17 +139,37 @@ struct target *target_add(struct targets *ts, __u32 tgid, pid_t pid,
 		       strerror(-err));
 		return NULL;
 	}
-	ts->next_slot++;
+	return target_track(ts, tgid, pid, info.slot, comm);
+}
 
-	t = &ts->list[ts->n++];
-	memset(t, 0, sizeof(*t));
-	t->tgid = tgid;
-	t->pid = pid;
-	t->slot = info.slot;
-	snprintf(t->comm, sizeof(t->comm), "%s", comm);
-	pr_info("observing PID %d (%s), global tgid %u, slot %u", pid, comm,
-		tgid, t->slot);
-	return t;
+/*
+ * --tree: add the descendants that already exist. Repeat until nothing
+ * changes, so grandchildren are found whatever the order of the records.
+ */
+static int add_descendants(struct targets *ts, const struct task_rec *recs,
+			   size_t n)
+{
+	bool changed = true;
+	int added = 0;
+	size_t j;
+
+	while (changed) {
+		changed = false;
+		for (j = 0; j < n; j++) {
+			const struct task_rec *r = &recs[j];
+
+			if (r->tid != r->tgid || !r->ns_tgid ||
+			    target_find(ts, r->tgid) ||
+			    !target_find(ts, r->ppid))
+				continue;
+			if (!target_add(ts, r->tgid, r->ns_tgid, r->comm,
+					TARGET_TREE))
+				return added;
+			added++;
+			changed = true;
+		}
+	}
+	return added;
 }
 
 /*
@@ -158,7 +206,7 @@ static void add_threads(struct targets *ts, const struct task_rec *recs,
  * does not name a process: silently observing nothing helps nobody.
  */
 int targets_init(struct targets *ts, struct observer_bpf *skel,
-		 const pid_t *pids, int npids)
+		 const pid_t *pids, int npids, bool tree)
 {
 	struct task_rec *recs;
 	size_t n, j;
@@ -190,12 +238,16 @@ int targets_init(struct targets *ts, struct observer_bpf *skel,
 			err = -ESRCH;
 			break;
 		}
-		if (!target_add(ts, leader->tgid, pids[i], leader->comm)) {
+		if (!target_add(ts, leader->tgid, pids[i], leader->comm,
+				tree ? TARGET_TREE : 0)) {
 			err = -ENOSPC;
 			break;
 		}
 	}
 
+	if (!err && tree)
+		pr_debug("added %d existing descendants",
+			 add_descendants(ts, recs, n));
 	if (!err)
 		add_threads(ts, recs, n);
 	free(recs);

@@ -20,6 +20,8 @@ struct obs_config {
 	const char *log_file;
 	/* L_* */
 	int log_level;
+	/* Also observe every descendant of the given processes. */
+	bool tree;
 	/* As given on the command line, in our PID namespace. */
 	pid_t pids[MAX_TARGETS];
 	int npids;
@@ -46,7 +48,6 @@ struct targets {
 	struct observer_bpf *skel;
 	struct target list[MAX_TARGETS];
 	int n;
-	__u32 next_slot;
 };
 
 /* log.c: levels, from most to least severe */
@@ -70,10 +71,12 @@ void usage(FILE *f, const char *prog);
 /* targets.c */
 int scan_tasks(struct observer_bpf *skel, struct task_rec **recs, size_t *n);
 int targets_init(struct targets *ts, struct observer_bpf *skel,
-		 const pid_t *pids, int npids);
+		 const pid_t *pids, int npids, bool tree);
 struct target *target_find(struct targets *ts, __u32 tgid);
 struct target *target_add(struct targets *ts, __u32 tgid, pid_t pid,
-			  const char *comm);
+			  const char *comm, __u32 flags);
+struct target *target_track(struct targets *ts, __u32 tgid, pid_t pid,
+			    __u32 slot, const char *comm);
 int target_read(struct targets *ts, const struct target *t,
 		struct proc_stats *percpu, int ncpus, struct proc_stats *total);
 void target_remove(struct targets *ts, struct target *t);

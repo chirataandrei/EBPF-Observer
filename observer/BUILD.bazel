@@ -32,7 +32,7 @@ genrule(
     ] + BPF_HDRS,
     outs = ["observer.bpf.o"],
     cmd = TARGET_ARCH + "clang -g -O2 -target bpf -D__TARGET_ARCH_$$A " +
-          "-Wno-missing-declarations " +
+          "-mcpu=v3 -Wno-missing-declarations " +
           "-I$(RULEDIR) -I$$(dirname $(location observer.bpf.c)) " +
           "-c $(location observer.bpf.c) -o $@",
 )

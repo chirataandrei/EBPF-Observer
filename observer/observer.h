@@ -2,8 +2,12 @@
 #ifndef OBSERVER_H
 #define OBSERVER_H
 
-/* Processes observed at once (command line PIDs and their children). */
-#define MAX_TARGETS 64
+/*
+ * Processes observed during one run (command line PIDs and, with --tree,
+ * every descendant). Stats slots are not reused, so this also bounds how
+ * many processes a run can follow.
+ */
+#define MAX_TARGETS 256
 /* Threads of all observed processes together. */
 #define MAX_THREADS 16384
 
@@ -51,6 +55,9 @@ _Static_assert(sizeof(struct proc_stats) % sizeof(__u64) == 0,
  * slot indexes the per-CPU stats array; slots are never reused, so a new
  * target always starts from zeroed counters.
  */
+/* target_info.flags */
+#define TARGET_TREE 1 /* also observe the children it forks */
+
 struct target_info {
 	__u32 slot;
 	/* PID as seen in the observer's PID namespace (what JSON shows). */
@@ -82,6 +89,7 @@ struct thread_state {
 enum event_type {
 	EV_THREAD_START = 1,
 	EV_THREAD_EXIT,
+	EV_PROCESS_START,
 	EV_PROCESS_EXIT,
 	EV_PROCESS_EXEC,
 };
@@ -109,6 +117,11 @@ struct event {
 		struct {
 			__u64 lifetime_ns;
 		} exit;
+		/* EV_PROCESS_START: the kernel already registered it */
+		struct {
+			__u32 parent_ns_tgid;
+			__u32 slot;
+		} fork;
 	};
 };
 

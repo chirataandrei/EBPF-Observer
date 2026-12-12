@@ -170,7 +170,7 @@ int main(int argc, char **argv)
 	}
 
 	/* After attach, so nothing that starts in between is missed. */
-	if (targets_init(&ts, skel, cfg.pids, cfg.npids))
+	if (targets_init(&ts, skel, cfg.pids, cfg.npids, cfg.tree))
 		goto out;
 
 	output_init(out);
