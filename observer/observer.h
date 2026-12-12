@@ -28,6 +28,15 @@
 /* Entries of the per-syscall table: (process, syscall) pairs. */
 #define MAX_SC_ENTRIES 8192
 
+/* io_class map: what a syscall number means for the I/O counters. */
+#define IO_NONE 0
+#define IO_READ 1  /* returns the bytes it read (read, recvfrom, ...) */
+#define IO_WRITE 2 /* returns the bytes it wrote (write, sendto, ...) */
+
+/* Block requests in flight (all devices) and devices reported on. */
+#define MAX_RQ_ENTRIES 8192
+#define MAX_BLK_DEVS 64
+
 /*
  * Cumulative per-process counters. The kernel only ever adds to them;
  * user space turns them into per-interval values by subtracting the
@@ -62,6 +71,28 @@ struct proc_stats {
 	/* The part of offcpu_ns spent runnable; the rest was blocked. */
 	__u64 offcpu_runnable_ns;
 	__u64 offcpu_hist[LAT_BUCKETS];
+
+	/* Memory (handle_mm_fault). */
+	/* Page faults that needed no I/O / that had to read from storage. */
+	__u64 minor_faults;
+	__u64 major_faults;
+	/* Time spent handling each fault. */
+	__u64 fault_hist[LAT_BUCKETS];
+
+	/* I/O through read and write like syscalls (io_class map). */
+	__u64 read_bytes;
+	__u64 write_bytes;
+	/* Successful calls, and their durations. */
+	__u64 read_ops;
+	__u64 write_ops;
+	__u64 io_hist[LAT_BUCKETS];
+	/* Calls that returned an error. */
+	__u64 io_errors;
+
+	/* Block device requests issued in the context of the process. */
+	__u64 block_requests;
+	/* Issue to completion time of each. */
+	__u64 block_hist[LAT_BUCKETS];
 
 	/* Observer diagnostics. */
 	/* Events lost because the ring buffer was full. */
@@ -125,6 +156,38 @@ struct thread_state {
 	__u64 offcpu_ns;
 	/* Became runnable (woken up or preempted) and waits for a CPU. */
 	__u64 runnable_ns;
+	/* Entry time of the page fault being handled, 0 if none. */
+	__u64 pf_enter_ns;
+};
+
+/*
+ * Resident memory of a process (rss map, indexed by slot): a snapshot,
+ * not a counter, so it is kept apart from struct proc_stats. Indexed
+ * like the kernel's mm counters.
+ */
+#define RSS_FILE 0  /* MM_FILEPAGES: pages of mapped files */
+#define RSS_ANON 1  /* MM_ANONPAGES: heap, stack, private mappings */
+#define RSS_SWAP 2  /* MM_SWAPENTS: swapped out, not resident */
+#define RSS_SHMEM 3 /* MM_SHMEMPAGES: shared memory, tmpfs */
+#define RSS_KINDS 4
+
+struct rss_info {
+	__u64 bytes[RSS_KINDS];
+};
+
+/* Value of the rq_start map, keyed by the address of the request. */
+struct rq_info {
+	__u64 issue_ns;
+	/* Stats slot of the issuing process + 1, 0 if it is not observed. */
+	__u32 slot1;
+	__u32 _pad;
+};
+
+/* Per-CPU value of the blk_devs map, keyed by device (major << 20 | minor). */
+struct blk_dev_stat {
+	__u64 requests;
+	__u64 bytes;
+	__u64 hist[LAT_BUCKETS];
 };
 
 /*
@@ -245,6 +308,8 @@ struct task_rec {
 	__u64 cpu_ns;
 	/* CPU time of the process's threads that already exited. */
 	__u64 dead_cpu_ns;
+	/* Resident pages of the process, per RSS_* kind. */
+	__s64 rss_pages[RSS_KINDS];
 	char comm[OBS_COMM_LEN];
 };
 

@@ -23,6 +23,17 @@ const char *syscall_name(__u32 nr)
 	return buf;
 }
 
+/* Number of the syscall called name on the running kernel, or -1. */
+int syscall_nr(const char *name)
+{
+	size_t nr;
+
+	for (nr = 0; nr < NR_NAMES; nr++)
+		if (syscall_names[nr] && !strcmp(syscall_names[nr], name))
+			return nr;
+	return -1;
+}
+
 static struct target *slot_target(struct targets *ts, __u32 slot)
 {
 	int i;

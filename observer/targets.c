@@ -186,6 +186,25 @@ static int add_descendants(struct targets *ts, const struct task_rec *recs,
 }
 
 /*
+ * The memory a process already had when we found it: from then on the
+ * rss_stat tracepoint reports every change, but only of the counters
+ * that do change.
+ */
+static void set_rss(struct targets *ts, const struct target *t,
+		    const struct task_rec *rec)
+{
+	__u64 page = ts->skel->rodata->page_size;
+	struct rss_info rss;
+	int k;
+
+	for (k = 0; k < RSS_KINDS; k++)
+		rss.bytes[k] =
+			rec->rss_pages[k] > 0 ? rec->rss_pages[k] * page : 0;
+	bpf_map__update_elem(ts->skel->maps.rss, &t->slot, sizeof(t->slot),
+			     &rss, sizeof(rss), BPF_ANY);
+}
+
+/*
  * Create the threads map entries of the targets' existing threads. Not
  * strictly needed for syscalls (sys_enter creates missing entries), but
  * a thread that never makes a syscall would otherwise stay unknown.
@@ -210,8 +229,10 @@ static void add_threads(struct targets *ts, const struct task_rec *recs,
 		if (!t)
 			continue;
 		t->base_cpu_ns += recs[j].cpu_ns;
-		if (recs[j].tid == recs[j].tgid)
+		if (recs[j].tid == recs[j].tgid) {
 			t->base_cpu_ns += recs[j].dead_cpu_ns;
+			set_rss(ts, t, &recs[j]);
+		}
 
 		memset(&st, 0, sizeof(st));
 		st.tgid = t->tgid;
@@ -378,6 +399,14 @@ void targets_add_inflight(struct targets *ts, struct proc_stats *totals)
 			}
 		}
 	}
+}
+
+/* Snapshot of the process's resident memory, for the sample line. */
+void target_read_rss(struct targets *ts, struct target *t)
+{
+	if (bpf_map__lookup_elem(ts->skel->maps.rss, &t->slot, sizeof(t->slot),
+				 &t->rss, sizeof(t->rss), 0))
+		memset(&t->rss, 0, sizeof(t->rss));
 }
 
 /*

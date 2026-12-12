@@ -40,6 +40,8 @@ struct obs_config {
 	bool self_stats;
 	/* Leave the scheduler programs out: no scheduler metrics. */
 	bool no_sched;
+	/* Set at startup if the page fault programs cannot be used here. */
+	bool no_faults;
 };
 
 /* One syscall's figures for the interval being reported. */
@@ -87,6 +89,8 @@ struct target {
 	__u64 base_cpu_ns;
 	/* Counters at the previous sample. */
 	struct proc_stats prev;
+	/* Resident memory when last sampled. */
+	struct rss_info rss;
 	/* Per-syscall table (allocated on first use, MAX_SYSCALL_NR). */
 	struct sc_prev *sc_prev;
 	/* This interval's syscalls, sorted by total time. */
@@ -143,15 +147,21 @@ int target_read(struct targets *ts, const struct target *t,
 		struct proc_stats *percpu, int ncpus, struct proc_stats *total);
 void target_remove(struct targets *ts, struct target *t);
 void targets_add_inflight(struct targets *ts, struct proc_stats *totals);
+void target_read_rss(struct targets *ts, struct target *t);
 pid_t target_spawn(struct targets *ts, char **cmd, bool tree, bool hide_stdout);
 
 /* syscalls.c */
 const char *syscall_name(__u32 nr);
+int syscall_nr(const char *name);
 int syscalls_sample(struct targets *ts);
 void syscalls_forget(struct targets *ts, struct target *t);
 
 /* events.c */
 struct ring_buffer *events_open(struct targets *ts, int map_fd);
+
+/* io.c */
+int io_init(struct observer_bpf *skel);
+int blkdevs_sample(struct targets *ts);
 
 /* selfstats.c */
 int selfstats_init(struct bpf_object *obj);

@@ -131,6 +131,7 @@ static int sample(struct targets *ts, struct proc_stats *percpu, int ncpus,
 				d[w] = 0;
 			}
 		}
+		target_read_rss(ts, t);
 		print_sample(ts, t, elapsed_ns, &delta);
 		*dropped += delta.dropped_events;
 		t->n_slow = 0;
@@ -138,7 +139,45 @@ static int sample(struct targets *ts, struct proc_stats *percpu, int ncpus,
 	for (i = ts->n - 1; i >= 0; i--)
 		if (ts->list[i].exited)
 			target_remove(ts, &ts->list[i]);
-	return 0;
+	return blkdevs_sample(ts);
+}
+
+/*
+ * The page fault programs are fentry/fexit programs, which need BPF
+ * trampolines; a kernel may lack them (older arm64) or not export the
+ * function. They are attached by hand, so that the observer can go on
+ * without page fault metrics instead of refusing to start.
+ */
+static void faults_prepare(struct observer_bpf *skel, struct obs_config *cfg)
+{
+	bpf_program__set_autoattach(skel->progs.on_fault_enter, false);
+	bpf_program__set_autoattach(skel->progs.on_fault_exit, false);
+	if (libbpf_find_vmlinux_btf_id("handle_mm_fault", BPF_TRACE_FENTRY) > 0)
+		return;
+	bpf_program__set_autoload(skel->progs.on_fault_enter, false);
+	bpf_program__set_autoload(skel->progs.on_fault_exit, false);
+	cfg->no_faults = true;
+}
+
+static void faults_attach(struct observer_bpf *skel, struct obs_config *cfg)
+{
+	if (cfg->no_faults)
+		goto off;
+	skel->links.on_fault_enter =
+		bpf_program__attach(skel->progs.on_fault_enter);
+	if (!skel->links.on_fault_enter)
+		goto fail;
+	skel->links.on_fault_exit =
+		bpf_program__attach(skel->progs.on_fault_exit);
+	if (skel->links.on_fault_exit)
+		return;
+	bpf_link__destroy(skel->links.on_fault_enter);
+	skel->links.on_fault_enter = NULL;
+fail:
+	cfg->no_faults = true;
+off:
+	pr_warn("page fault metrics are not available on this kernel "
+		"(no fentry on handle_mm_fault)");
 }
 
 /* Threshold for slow syscall events: the lower of the two that are set. */
@@ -237,6 +276,8 @@ int main(int argc, char **argv)
 	skel->rodata->pidns_ino = st.st_ino;
 	skel->rodata->per_syscall = cfg.per_syscall > 0;
 	skel->rodata->want_stacks = cfg.stacks;
+	skel->rodata->page_size = sysconf(_SC_PAGESIZE);
+	faults_prepare(skel, &cfg);
 	/* The task iterator runs on demand, not as an attached probe. */
 	bpf_program__set_autoattach(skel->progs.dump_tasks, false);
 	if (cfg.no_sched) {
@@ -251,12 +292,16 @@ int main(int argc, char **argv)
 
 	err = observer_bpf__load(skel);
 	if (!err)
+		err = io_init(skel);
+	if (!err)
 		err = observer_bpf__attach(skel);
 	if (err) {
 		pr_err("failed to load/attach BPF programs: %s",
 		       strerror(-err));
 		goto out;
 	}
+
+	faults_attach(skel, &cfg);
 
 	/* After attach, so nothing that starts in between is missed. */
 	if (targets_init(&ts, skel, cfg.pids, cfg.npids, cfg.tree))

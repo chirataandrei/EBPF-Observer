@@ -40,6 +40,8 @@ const volatile bool want_stacks;
 __u64 event_ns;
 /* Sampling interval number, advanced by user space at every sample. */
 __u64 sc_epoch;
+/* Size of a page, to turn the kernel's page counts into bytes. */
+const volatile __u64 page_size = 4096;
 
 /* Observed processes: global tgid -> slot and namespace PID. */
 struct {
@@ -72,6 +74,38 @@ struct {
 	__type(key, struct sc_key);
 	__type(value, struct sc_stat);
 } sc_stats SEC(".maps");
+
+/* Syscall number -> IO_*, filled by user space from the name table. */
+struct {
+	__uint(type, BPF_MAP_TYPE_ARRAY);
+	__uint(max_entries, MAX_SYSCALL_NR);
+	__type(key, __u32);
+	__type(value, __u32);
+} io_class SEC(".maps");
+
+/* Resident memory per target slot (a snapshot, see struct rss_info). */
+struct {
+	__uint(type, BPF_MAP_TYPE_ARRAY);
+	__uint(max_entries, MAX_TARGETS);
+	__type(key, __u32);
+	__type(value, struct rss_info);
+} rss SEC(".maps");
+
+/* Block requests between issue and completion: request -> issue time. */
+struct {
+	__uint(type, BPF_MAP_TYPE_HASH);
+	__uint(max_entries, MAX_RQ_ENTRIES);
+	__type(key, __u64);
+	__type(value, struct rq_info);
+} rq_start SEC(".maps");
+
+/* Completed block requests per device, whoever issued them. */
+struct {
+	__uint(type, BPF_MAP_TYPE_PERCPU_HASH);
+	__uint(max_entries, MAX_BLK_DEVS);
+	__type(key, __u32);
+	__type(value, struct blk_dev_stat);
+} blk_devs SEC(".maps");
 
 /* Individual events for user space (thread lifecycle, ...). */
 struct {
@@ -163,6 +197,8 @@ get_thread(__u32 tid, __u32 tgid, const struct target_info *t)
 }
 
 #include "sched.bpf.h"
+#include "mem.bpf.h"
+#include "io.bpf.h"
 
 /*
  * Reserve an event about task and fill in the common header. On a full
@@ -261,6 +297,7 @@ int on_sys_exit(struct trace_event_raw_sys_exit *ctx)
 	s->syscall_hist[duration_bucket(dur)]++;
 	if (ctx->ret < 0)
 		s->syscall_errors++;
+	count_io(s, st->sc_nr, dur, ctx->ret);
 	if (per_syscall)
 		count_syscall(s, t->slot, st->sc_nr, dur, ctx->ret < 0);
 	if (event_ns && dur >= event_ns)
@@ -299,6 +336,8 @@ static __always_inline void add_child(struct task_struct *parent,
 	init.tgid = tgid;
 	init.slot = info.slot;
 	bpf_map_update_elem(&threads, &tgid, &init, BPF_NOEXIST);
+	/* The memory it starts with: a copy of the parent's. */
+	rss_read(info.slot, child);
 
 	e = new_event(EV_PROCESS_START, child, info.slot);
 	if (!e)
@@ -401,6 +440,8 @@ int BPF_PROG(on_exec, struct task_struct *task)
 	t = lookup_target(BPF_CORE_READ(task, tgid));
 	if (!t)
 		return 0;
+	/* A new address space replaced the old one. */
+	rss_read(t->slot, task);
 	e = new_event(EV_PROCESS_EXEC, task, t->slot);
 	if (e)
 		bpf_ringbuf_submit(e, 0);
@@ -430,6 +471,7 @@ int dump_tasks(struct bpf_iter__task *ctx)
 {
 	struct task_struct *task = ctx->task;
 	struct task_rec rec = {};
+	struct mm_struct *mm;
 
 	if (!task)
 		return 0;
@@ -442,6 +484,13 @@ int dump_tasks(struct bpf_iter__task *ctx)
 	rec.start_ns = BPF_CORE_READ(task, start_time);
 	rec.cpu_ns = BPF_CORE_READ(task, se.sum_exec_runtime);
 	rec.dead_cpu_ns = BPF_CORE_READ(task, signal, sum_sched_runtime);
+	mm = BPF_CORE_READ(task, mm);
+	if (mm) {
+		rec.rss_pages[RSS_FILE] = MM_COUNTER(mm, RSS_FILE);
+		rec.rss_pages[RSS_ANON] = MM_COUNTER(mm, RSS_ANON);
+		rec.rss_pages[RSS_SWAP] = MM_COUNTER(mm, RSS_SWAP);
+		rec.rss_pages[RSS_SHMEM] = MM_COUNTER(mm, RSS_SHMEM);
+	}
 	BPF_CORE_READ_STR_INTO(&rec.comm, task, comm);
 	/* So the scheduler metrics know where each thread starts from. */
 	if (bpf_core_field_exists(task->on_cpu) && BPF_CORE_READ(task, on_cpu))

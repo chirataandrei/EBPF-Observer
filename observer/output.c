@@ -201,6 +201,7 @@ void print_meta(const struct obs_config *cfg, const struct targets *ts)
 	jw_u64("stacks", cfg->stacks);
 	jw_u64("scheduler", !cfg->no_sched);
 	jw_u64("self_stats", cfg->self_stats);
+	jw_u64("page_faults", !cfg->no_faults);
 	jw_arr_begin("targets");
 	for (i = 0; i < ts->n; i++) {
 		jw_obj_begin(NULL);
@@ -285,6 +286,39 @@ static void print_sched(const struct target *t, __u64 elapsed_ns,
 	jw_u64_array("off_cpu_histogram_us", s->offcpu_hist, LAT_BUCKETS);
 }
 
+/* Memory: page faults of the interval and resident memory right now. */
+static void print_mem(const struct targets *ts, const struct target *t,
+		      const struct proc_stats *s)
+{
+	const __u64 *rss = t->rss.bytes;
+
+	if (!ts->cfg->no_faults) {
+		jw_u64("page_faults", s->minor_faults + s->major_faults);
+		jw_u64("minor_page_faults", s->minor_faults);
+		jw_u64("major_page_faults", s->major_faults);
+		jw_u64_array("page_fault_duration_histogram_us", s->fault_hist,
+			     LAT_BUCKETS);
+	}
+	jw_u64("rss_bytes", rss[RSS_FILE] + rss[RSS_ANON] + rss[RSS_SHMEM]);
+	jw_u64("rss_anon_bytes", rss[RSS_ANON]);
+	jw_u64("rss_file_bytes", rss[RSS_FILE]);
+	jw_u64("rss_shmem_bytes", rss[RSS_SHMEM]);
+}
+
+/* I/O of the interval: syscall level, then block device level. */
+static void print_io(const struct proc_stats *s)
+{
+	jw_u64("read_bytes", s->read_bytes);
+	jw_u64("write_bytes", s->write_bytes);
+	jw_u64("read_operations", s->read_ops);
+	jw_u64("write_operations", s->write_ops);
+	jw_u64("io_errors", s->io_errors);
+	jw_u64_array("io_duration_histogram_us", s->io_hist, LAT_BUCKETS);
+	jw_u64("block_io_requests", s->block_requests);
+	jw_u64_array("block_io_latency_histogram_us", s->block_hist,
+		     LAT_BUCKETS);
+}
+
 void print_sample(const struct targets *ts, const struct target *t,
 		  __u64 elapsed_ns, const struct proc_stats *s)
 {
@@ -308,6 +342,8 @@ void print_sample(const struct targets *ts, const struct target *t,
 
 	if (!ts->cfg->no_sched)
 		print_sched(t, elapsed_ns, s);
+	print_mem(ts, t, s);
+	print_io(s);
 
 	if (ts->cfg->per_syscall)
 		print_syscalls(t, ts->cfg->per_syscall);
