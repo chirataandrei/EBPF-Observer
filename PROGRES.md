@@ -8,7 +8,8 @@ Punct de pornire pentru o sesiune nouă. Spune ce e gata, cum se lucrează în p
 |---|---|
 | [README.md](README.md) | enunțul temei: TODO 1–6, lista de bonus, punctaj |
 | [observer/README.md](observer/README.md) | definițiile metricilor de bonus și numele cheilor JSON |
-| [TODO1-6.md](TODO1-6.md), [ARHITECTURA.md](ARHITECTURA.md) | partea obligatorie și arhitectura de după TODO 1–6 |
+| [REPORT.md](REPORT.md) | **raportul final**: analiza cerută de enunț și câte o secțiune pe funcționalitate de bonus |
+| [TODO1-6.md](TODO1-6.md), [ARHITECTURA.md](ARHITECTURA.md) | partea obligatorie; arhitectura de după TODO 1–6 și, în secțiunea 7, cea a observer-ului final |
 | [PLAN.md](PLAN.md) | planul complet al bonusului: fazele P, 0–6, pașii, prioritățile, riscurile |
 | [FAZA0.md](FAZA0.md) | fundația: module, opțiuni, logging, mai multe procese, `threads`, ring buffer, `--tree`, modul spawn |
 | [FAZA1.md](FAZA1.md) | metricile de scheduler și validarea lor |
@@ -16,6 +17,7 @@ Punct de pornire pentru o sesiune nouă. Spune ce e gata, cum se lucrează în p
 | [FAZA3.md](FAZA3.md) | graficele, comparația cu `bpftrace` (și `strace` / `perf` pe VM), overhead-ul observer-ului |
 | [FAZA4.md](FAZA4.md) | page faults, RSS, bytes și operații de I/O, I/O pe descriptor, latența block I/O și validarea lor |
 | [FAZA5.md](FAZA5.md) | scenariile (`scripts/scenario.sh`), workload-ul `scenarios/`, metricile de aplicație (`--app`) și corelarea lor cu kernelul |
+| [FAZA6.md](FAZA6.md) | închiderea: pornirea oprită din `run.sh`, rezultatele finale, verificările, `scripts/validate.sh`, ce rămâne pentru VM |
 | [CLAUDE.md](CLAUDE.md) | reguli, comenzi și arhitectura pe scurt (în engleză) |
 
 ## Stadiu
@@ -23,14 +25,15 @@ Punct de pornire pentru o sesiune nouă. Spune ce e gata, cum se lucrează în p
 | Fază | Stare | Commit-uri |
 |---|---|---|
 | P.1 commit stare inițială | gata | `added run-all and summarize scripts` |
-| **P.2 rezultate de bază + analiza obligatorie în `REPORT.md`** | **nefăcut** (valorează 30 de puncte, cât tot bonusul) | — |
+| P.2 rezultate de bază + analiza obligatorie în `REPORT.md` | gata (făcut odată cu Faza 6; secțiunea 3 din raport) | `final report` |
 | 0 fundație (0.1–0.10) | gata | `split observer user side into modules` … `run.sh both role, docs for Phase 0` |
 | 1 scheduler (1.1–1.6) | gata | `spin and sleeper test programs`, `scheduler metrics: …`, `scheduler validation script and summary table`, `docs for Phase 1` |
 | 2 syscall-uri (2.1–2.5) | gata | `per-syscall table, slowest syscalls …`, `symbolize script for user stacks`, `docs for Phase 2` |
 | 3 grafice, comparație cu alte unelte, overhead (3.1–3.3) | gata (coloanele `strace` / `perf` din 3.2 rămân pentru VM) | `observer self statistics …`, `overhead measurement script and results`, `comparison with strace, perf trace and bpftrace`, `plot script for results`, `docs for Phase 3` |
 | 4 memorie și I/O (4.1–4.6) | gata | `pf-touch and io-lab test programs`, `page faults, resident memory, io bytes and operations, block io latency`, `memory and io validation script`, `per-resource io accounting, block request owner taken at submit`, `per-descriptor checks in validation, memory and io summary table`, `docs for Phase 4` |
 | 5 scenarii, metrici de aplicație (5.1–5.5) | gata (uprobes verificate doar pe binare arm64 native, vezi mai jos) | `cpu-load and slow-consumer scenarios`, `configurable scenario workload`, `burst and multi-consumer scenarios`, `application-level metrics via uprobes`, `cpu-spike and disk-spike scenarios, scenario charts, application summary table`, `docs for Phase 5` |
-| 6 închidere (rezultate finale, VM-ul de curs, `REPORT.md` final) | următoarea | — |
+| 6 închidere (6.1 rezultate finale, 6.2 calitate, 6.4 `REPORT.md`) | gata | `observed processes start stopped in run.sh`, `end-to-end validation script`, `wakeup gap allowance in scheduler validation`, `regenerated results with final schema`, `formatting and docs cleanup`, `final report`, `docs for Phase 6` |
+| **6.3 rularea pe VM-ul de curs** | **nefăcut** (nu se poate face din container; vezi „Ce urmează”) | — |
 
 Puncte din lista de bonus deja acoperite:
 - **mai multe procese / arbore de procese**, **logging pe niveluri**, **opțiuni CLI**, **ring buffer**, **thread lifecycle** (Faza 0);
@@ -40,7 +43,7 @@ Puncte din lista de bonus deja acoperite:
 - **page faults, RSS, bytes și operații de I/O, I/O pe fișier / socket / pipe, latența block I/O** (Faza 4);
 - **scenarii noi (rafale, consumer lent, `stress-ng`, mai mulți consumatori), metrici de aplicație corelate cu kernelul** (Faza 5).
 
-Cu Faza 5, toată lista de bonus din [README.md](README.md) e acoperită.
+Cu Faza 5, toată lista de bonus din [README.md](README.md) e acoperită. Faza 6 nu a adăugat metrici: a refăcut rezultatele, a scris raportul și a schimbat `run.sh`.
 
 ## Ce face observer-ul acum
 
@@ -51,7 +54,8 @@ bazel build //...
     [--self-stats] [--no-sched] [--per-fd K] [--app BINAR] PID... [-- COMANDĂ ARG...]
 ./run.sh <market-data|market-data-long|cpu-intensive|io-intensive|scenarios> <shm|unix|net> [consumer|producer|both]
 OBSERVER_ARGS="-q --alert-us 1000" ./run.sh io-intensive net consumer
-scripts/run-all.sh [workload...]      # toate combinațiile ipc x rol
+scripts/run-all.sh [workload...]      # toate combinațiile ipc x rol (implicit: cele patru workload-uri, 24 de fișiere)
+scripts/validate.sh                   # verificare cap-coadă pe o mașină nouă: build, format, cele trei validate-*.py, o rulare pe workload
 scripts/scenario.sh <baseline|cpu-load|slow-consumer|burst|multi-consumer|cpu-spike|disk-spike> [ipc] [rol]
 scripts/validate-app.py [DIR_BINARE]  # metricile de aplicație față de răspunsuri cunoscute (binare native)
 scripts/summarize.py [results]        # tabele Markdown (syscall-uri, histograme, scheduler, memorie și I/O)
@@ -62,6 +66,8 @@ scripts/plot.py [results] [-o plots]  # grafice PNG (cere python3-matplotlib)
 scripts/compare-tools.py WORKLOAD IPC | -- CMD   # observer față de strace -c, perf trace -s, bpftrace
 scripts/overhead.py [-n RULĂRI] [WORKLOAD:IPC...]  # timp cu / fără observer -> results/overhead/overhead.json
 ```
+
+**`run.sh` pornește procesul observat oprit** (`SIGSTOP` într-un subshell, înainte de `exec`) și îl continuă după ce observer-ul și-a scris linia `meta`. Fiecare fișier din `results/` acoperă deci procesul de la prima instrucțiune, inclusiv la `market-data` (100 de mesaje, ~10 ms). Detalii și efecte secundare în [FAZA6.md](FAZA6.md). Variabile de mediu: `OBSERVER_ARGS`, `RUN_NAME`, `RESULTS_DIR`, `CONSUMER_CGROUP`, `WORKLOAD_BIN`, `SC_CONSUMERS`, `SC_APP`.
 
 Ieșirea (schema 2, JSON Lines):
 - o linie `meta` (setările rulării);
@@ -92,7 +98,7 @@ Workload-ul `scenarios/` (binare `sc-unix-*`, `sc-shm-*`) e o copie configurabil
 
 - **Restricțiile temei:** observer-ul e doar C + eBPF + libbpf; nu citește `/proc` pentru metrici pe care le poate colecta eBPF; workload-urile (`market-data/`, `cpu-intensive/`, `io-intensive/`) nu se modifică (teste noi sunt permise); `results/*.json` se comit ca livrabile.
 - **Commit-uri:** mesaje scurte în engleză, la timpul trecut sau nominale (`per-thread state map`, `docs for Phase 2`). Autor doar proprietarul depozitului. Nicio mențiune despre unelte de generare sau asistenți, nici trailer-e `Co-Authored-By`.
-- **Format C:** `clang-format -i` cu `.clang-format` din director (stil kernel Linux). Verificare: `clang-format --dry-run --Werror observer/*.c observer/*.h testloads/*.c testloads/*.h`.
+- **Format C:** `clang-format -i` cu `.clang-format` din director (stil kernel Linux). Verificare: `clang-format --dry-run --Werror` pe fișierele `.c` și `.h` din `observer/`, `testloads/` și `scenarios/` (o face și `scripts/validate.sh`).
 - **O metrică nouă** se adaugă astfel: câmpuri `__u64` în `struct proc_stats` (valorile instantanee merg în map separat), actualizare în BPF prin `slot_stats()`, afișare în `print_sample()`. Structurile mari nu stau pe stiva BPF.
 - **Documentația:** fiecare fază primește un `FAZAn.md` în română, cu aceeași structură: puncte de bonus acoperite, pași și commit-uri, cum rulezi, cum funcționează, ieșire cu exemplu real, verificare, ce arată pe workload-uri, abateri de la plan, limite. Ce se cere pentru `REPORT.md` (ce face, cum s-a măsurat, exemplu, ce arată) e deja în aceste fișiere și se mută acolo la final.
 - **Mod de lucru cerut:** câte o fază pe rând, cu commit pe pas (sau pe grup de pași strâns legați) și un `FAZAn.md` la final.
@@ -111,36 +117,28 @@ Workload-ul `scenarios/` (binare `sc-unix-*`, `sc-shm-*`) e o copie configurabil
 - **Uprobes nu merg pe binare x86_64 de aici:** breakpoint-ul arm64 scris de kernel strică codul pe care îl traduce Rosetta și programul crapă cu `SIGSEGV`. Observer-ul refuză astfel de binare la `--app`. Metricile de aplicație se verifică pe copii arm64 native ale `scenarios/` (comanda e în [FAZA5.md](FAZA5.md), „Limite cunoscute”), date prin `WORKLOAD_BIN=/var/tmp/sc-native`. `/var/tmp/sc-native` nu supraviețuiește refacerii containerului.
 - **cgroup v2 se poate scrie** (`/sys/fs/cgroup`, `cpu.max`), dar un cgroup nou trebuie făcut `threaded`, pentru că părintele conține procese. `scripts/scenario.sh` face asta singur.
 - **Pachete instalate de noi:** `clang-format`, `lld-18`, `python3-matplotlib`, `bpftrace`, `stress-ng`, `gcc-aarch64-linux-gnu`.
+- **Nu edita `run.sh` sau scripturile cât timp rulează o măsurătoare:** bash citește scriptul pe măsură ce îl execută, iar o rulare în curs se strică (pățit în Faza 6).
 - **Ținta reală e VM-ul de curs** (Ubuntu 26.04, posibil arm64). Pasul 6.3 rulează totul acolo.
 
 ## Lucruri deschise
 
-- **`results/` nu e comis.**
-  - `market-data-long` și `io-intensive` au fost regenerate în Faza 4 și au toate cheile (inclusiv memorie și I/O).
-  - `cpu-intensive` are metricile de scheduler, dar nu și câmpurile din Fazele 2 și 4.
-  - `market-data-long-unix-both.json` și `cpu-intensive-shm-both.json` sunt din faze mai vechi.
-  - `scenario-*.json` sunt din Faza 5; cele `cpu-spike` și `disk-spike` sunt făcute cu binarele native.
-  - Totul se regenerează cu `scripts/run-all.sh` la pasul 6.1, înainte de commit.
-- **`io-intensive` net producer are 0 syscall-uri în rezultate.** `run.sh` atașează observer-ul după ce producer-ul își trimisese deja datele. Soluția e modul spawn (`observer -- ...`) sau o notă în raport.
-- **Mai rulează o buclă rămasă dintr-o sesiune veche:** PID 2879, `while :; do cat /etc/hostname …`, care ține un CPU ocupat. Merită oprită înainte de măsurători de overhead sau de scheduler.
+- **Pasul 6.3 (VM-ul de curs) nu e făcut.** Tot ce e în `results/`, `plots/` și `REPORT.md` e măsurat în containerul de aici.
+- **Coloanele `strace` și `perf` ale comparației sunt goale** (uneltele nu merg aici); parserii lor sunt verificați doar pe ieșiri de probă.
+- **Uprobes (`--app`) și stivele (`--stacks`) sunt verificate doar pe binare arm64 native** din `/var/tmp/sc-native`, care nu supraviețuiește refacerii containerului (comanda de compilare e în [FAZA5.md](FAZA5.md)). `results/scenario-cpu-spike-*` și `scenario-disk-spike-*` sunt făcute cu ele.
+- **`results/disk/` e făcut de mână** (consumer-ul `io-intensive` pornit din `/var/tmp`, comanda e în [REPORT.md](REPORT.md), secțiunea 11), pentru că `run.sh` rulează din directorul workload-ului, care aici nu trece prin stratul de block.
+- **Fiecare combinație din `results/` e rulată o singură dată;** overhead-ul are 5 rulări pe nivel.
 - **Ridicarea automată a pragului** de syscall-uri lente a fost testată doar oprind observer-ul cu `SIGSTOP` (fără asta, ring buffer-ul nu se umple aici).
-- **Overhead-ul e măsurat doar aici, cu 5 rulări:** pe VM-ul de curs se reface cu `scripts/overhead.py` (pentru `io-intensive`, cu `-n 15`: zgomotul discului e mai mare decât efectul). Tot acolo: `sudo scripts/compare-tools.py market-data-long unix` pentru coloanele `strace` și `perf`.
-- **Overhead-ul din Faza 3 e măsurat înainte de programele din Faza 4** (page faults, `rss_stat`, block I/O, I/O pe descriptor). [FAZA4.md](FAZA4.md) are doar costul pe rulare al fiecărui program nou și cei ~16 ns pe syscall ai `--per-fd`; `scripts/overhead.py` trebuie rulat din nou la pasul 6.1.
-- **Scenariile din Faza 5 au fost măsurate o singură dată,** cu bucla de mai sus pornită. La pasul 6.1 se refac cu `scripts/scenario.sh` (cele două „spike” cu `WORKLOAD_BIN` aici, direct pe VM-ul de curs).
-- **Prezența sondelor `--app` încetinește `sc-unix` chiar dacă marcajele nu sunt apelate** (2,90 s față de 2,40 s la 3 milioane de mesaje); cauza nu e stabilită ([FAZA5.md](FAZA5.md), „Limite cunoscute”).
-- **`plots/` e generat din `results/` de acum,** deci se regenerează odată cu ele la pasul 6.1 (`scripts/plot.py`).
+- **Prezența sondelor `--app` încetinește `sc-unix` chiar dacă marcajele nu sunt apelate;** cauza nu e stabilită ([FAZA5.md](FAZA5.md), „Limite cunoscute”).
+- **`runnable_delay_ms` iese peste `run_delay` al kernelului cu câțiva µs la fiecare trezire** (~7 µs aici, cu mașina liberă): kernelul nu numără așteptarea la o trezire pe un CPU liber. `scripts/validate-sched.py` acceptă până la 0,1 ms pe trezire ([FAZA6.md](FAZA6.md)). Dacă verificarea pică pe VM doar la această metrică, de comparat întâi diferența pe trezire.
 
 ## Ce urmează
 
-Ordinea din [PLAN.md](PLAN.md): **P.2 și Faza 6**.
+Doar **pasul 6.3: rularea pe VM-ul de curs** (Ubuntu 26.04). De făcut acolo:
 
-1. **6.1** reface `results/` cu schema finală: `scripts/run-all.sh`, scenariile (`scripts/scenario.sh`, pentru `unix` și `shm`), `scripts/overhead.py`, apoi `scripts/summarize.py` și `scripts/plot.py`; `results/` și `plots/` se comit.
-2. **P.2 + 6.4** `REPORT.md`: analiza obligatorie (cele 3 întrebări din enunț, din `results/`), apoi câte o secțiune pe funcționalitate, mutată din `FAZA0.md`–`FAZA5.md` (ce face, cum s-a măsurat, exemplu, ce arată) și limitele cunoscute.
-3. **6.2** calitatea codului: `clang-format --dry-run --Werror` pe `observer/`, `testloads/` și `scenarios/`, zero avertismente, `CLAUDE.md` și `ARHITECTURA.md` la zi.
-4. **6.3** rularea pe VM-ul de curs. De făcut acolo, pe lângă build și un `run.sh` din fiecare workload:
-   - `scripts/validate-sched.py`, `scripts/validate-mem-io.py`, `scripts/validate-app.py` (cu binarele Bazel, care acolo sunt native);
-   - `SC_APP=1 ./run.sh scenarios unix both` și scenariile `cpu-spike` / `disk-spike` fără `WORKLOAD_BIN`;
-   - `scripts/scenario.sh slow-consumer` (cgroup-ul rădăcină real, nu cel al unui container);
-   - `sudo scripts/compare-tools.py market-data-long unix` pentru coloanele `strace` și `perf`, și `scripts/overhead.py`.
+1. `sudo apt install -y build-essential clang llvm libbpf-dev bpftool python3-matplotlib bpftrace stress-ng clang-format`, apoi `scripts/validate.sh`. Scriptul face build-ul, verifică formatul, rulează cele trei `validate-*.py` (cu binarele Bazel, care acolo sunt native, deci și `--app`) și câte o rulare observată din fiecare workload, fără să atingă `results/`.
+2. Dacă se vrea ca cifrele din raport să fie cele de pe VM: comenzile din [REPORT.md](REPORT.md), secțiunea 11 (`scripts/run-all.sh`, cele două rulări `both`, scenariile fără `WORKLOAD_BIN`, `scripts/overhead.py`, `scripts/summarize.py`, `scripts/plot.py`), apoi actualizarea cifrelor din raport. Pe un disc obișnuit, `results/disk/` nu mai e necesar.
+3. `sudo scripts/compare-tools.py market-data-long unix` pentru coloanele `strace` și `perf` din secțiunea 8.2 a raportului.
+4. `scripts/scenario.sh slow-consumer` (cgroup-ul rădăcină real, nu cel al unui container).
+5. De verificat cu ochiul: `process_exec` apare o singură dată pe exec, stivele au mai multe cadre pe binarele Bazel, `io-intensive` are `block_io_requests` ≈ 10 000.
 
 Pentru numerele de syscall din BPF se folosește tabelul generat (`syscall_names.h`), după nume, nu `SYS_*` din header-ele userland-ului: acestea ar da numerele de x86_64, greșite pe acest kernel. Așa e făcută clasificarea de I/O din Faza 4 (`io_init()` în `observer/io.c`).
