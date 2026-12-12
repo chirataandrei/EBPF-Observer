@@ -7,3 +7,20 @@ cc_binary(
     srcs = ["threads.c"],
     linkopts = ["-pthread"],
 )
+
+cc_binary(
+    name = "spin",
+    srcs = [
+        "selfstat.h",
+        "spin.c",
+    ],
+    linkopts = ["-pthread"],
+)
+
+cc_binary(
+    name = "sleeper",
+    srcs = [
+        "selfstat.h",
+        "sleeper.c",
+    ],
+)
