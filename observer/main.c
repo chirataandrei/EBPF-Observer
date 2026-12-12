@@ -6,6 +6,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <linux/types.h>
 #include <bpf/libbpf.h>
 
@@ -26,6 +27,22 @@ static __u64 now_ns(void)
 
 	clock_gettime(CLOCK_MONOTONIC, &ts);
 	return (__u64)ts.tv_sec * 1000000000ULL + ts.tv_nsec;
+}
+
+/* Collect the spawned command, so it does not stay a zombie. */
+static void reap(pid_t child)
+{
+	int status;
+
+	if (waitpid(child, &status, stopping ? WNOHANG : 0) <= 0) {
+		pr_info("PID %d is still running", child);
+		return;
+	}
+	if (WIFEXITED(status))
+		pr_info("PID %d exited with status %d", child,
+			WEXITSTATUS(status));
+	else if (WIFSIGNALED(status))
+		pr_info("PID %d killed by signal %d", child, WTERMSIG(status));
 }
 
 static void install_signals(void)
@@ -108,6 +125,7 @@ int main(int argc, char **argv)
 	__u64 interval_ns, next, last, now, end = 0;
 	FILE *out = stdout;
 	struct stat st;
+	pid_t child = 0;
 	int timeout_ms;
 	int ret = 1;
 	int ncpus;
@@ -172,6 +190,11 @@ int main(int argc, char **argv)
 	/* After attach, so nothing that starts in between is missed. */
 	if (targets_init(&ts, skel, cfg.pids, cfg.npids, cfg.tree))
 		goto out;
+	if (cfg.cmd) {
+		child = target_spawn(&ts, cfg.cmd, cfg.tree, out == stdout);
+		if (child < 0)
+			goto out;
+	}
 
 	output_init(out);
 	print_meta(&cfg, &ts);
@@ -230,6 +253,8 @@ out:
 	free(percpu);
 	if (out && out != stdout)
 		fclose(out);
+	if (child > 0)
+		reap(child);
 	pr_debug("observer exiting with status %d", ret);
 	log_close();
 	return ret;

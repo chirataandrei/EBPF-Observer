@@ -25,6 +25,8 @@ struct obs_config {
 	/* As given on the command line, in our PID namespace. */
 	pid_t pids[MAX_TARGETS];
 	int npids;
+	/* Command to run under observation (after "--"), or NULL. */
+	char **cmd;
 };
 
 /* One observed process. */
@@ -48,6 +50,8 @@ struct targets {
 	struct observer_bpf *skel;
 	struct target list[MAX_TARGETS];
 	int n;
+	/* The observer's own global tgid, for spawn mode. */
+	__u32 self_tgid;
 };
 
 /* log.c: levels, from most to least severe */
@@ -73,6 +77,7 @@ int scan_tasks(struct observer_bpf *skel, struct task_rec **recs, size_t *n);
 int targets_init(struct targets *ts, struct observer_bpf *skel,
 		 const pid_t *pids, int npids, bool tree);
 struct target *target_find(struct targets *ts, __u32 tgid);
+struct target *target_find_pid(struct targets *ts, pid_t pid);
 struct target *target_add(struct targets *ts, __u32 tgid, pid_t pid,
 			  const char *comm, __u32 flags);
 struct target *target_track(struct targets *ts, __u32 tgid, pid_t pid,
@@ -80,6 +85,7 @@ struct target *target_track(struct targets *ts, __u32 tgid, pid_t pid,
 int target_read(struct targets *ts, const struct target *t,
 		struct proc_stats *percpu, int ncpus, struct proc_stats *total);
 void target_remove(struct targets *ts, struct target *t);
+pid_t target_spawn(struct targets *ts, char **cmd, bool tree, bool hide_stdout);
 
 /* events.c */
 struct ring_buffer *events_open(struct targets *ts, int map_fd);

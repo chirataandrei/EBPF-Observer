@@ -7,9 +7,12 @@
  * task once and reports both, which is how a PID is translated.
  */
 #include <errno.h>
+#include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
+#include <signal.h>
 #include <unistd.h>
+#include <sys/wait.h>
 #include <bpf/bpf.h>
 
 #include "obs.h"
@@ -82,6 +85,16 @@ struct target *target_find(struct targets *ts, __u32 tgid)
 
 	for (i = 0; i < ts->n; i++)
 		if (ts->list[i].tgid == tgid)
+			return &ts->list[i];
+	return NULL;
+}
+
+struct target *target_find_pid(struct targets *ts, pid_t pid)
+{
+	int i;
+
+	for (i = 0; i < ts->n; i++)
+		if (ts->list[i].pid == pid)
 			return &ts->list[i];
 	return NULL;
 }
@@ -222,6 +235,11 @@ int targets_init(struct targets *ts, struct observer_bpf *skel,
 	}
 	pr_debug("task iterator returned %zu tasks", n);
 
+	for (j = 0; j < n; j++)
+		if (recs[j].ns_tgid == (__u32)getpid() &&
+		    recs[j].tid == recs[j].tgid)
+			ts->self_tgid = recs[j].tgid;
+
 	for (i = 0; i < npids; i++) {
 		const struct task_rec *leader = NULL;
 
@@ -315,4 +333,85 @@ void target_remove(struct targets *ts, struct target *t)
 
 	pr_debug("no longer observing PID %d", t->pid);
 	*t = ts->list[--ts->n];
+}
+
+/*
+ * Find the entry the fork program made for a spawned child and track it.
+ * Its process_start event is printed later, after the meta line.
+ */
+static struct target *track_spawned(struct targets *ts, pid_t child,
+				    const char *path)
+{
+	struct bpf_map *map = ts->skel->maps.targets;
+	struct target_info info;
+	__u32 key, next, *prev = NULL;
+	const char *name = strrchr(path, '/');
+
+	name = name ? name + 1 : path;
+	while (!bpf_map__get_next_key(map, prev, &next, sizeof(next))) {
+		if (!bpf_map__lookup_elem(map, &next, sizeof(next), &info,
+					  sizeof(info), 0) &&
+		    info.ns_tgid == (__u32)child)
+			return target_track(ts, next, child, info.slot, name);
+		key = next;
+		prev = &key;
+	}
+	return NULL;
+}
+
+/*
+ * Run cmd as a new target. The fork program registers the child while
+ * fork() is still running in our context (spawn_parent), so the child is
+ * observed from its first instruction: nothing it does is missed, unlike
+ * attaching to a PID that is already running.
+ *
+ * Returns the child's PID, or -1.
+ */
+pid_t target_spawn(struct targets *ts, char **cmd, bool tree, bool hide_stdout)
+{
+	struct observer_bpf *skel = ts->skel;
+	int devnull = -1;
+	pid_t child;
+
+	if (!ts->self_tgid) {
+		pr_err("cannot find the observer in the task list");
+		return -1;
+	}
+	/* Our JSON is on stdout: keep the command's output out of it. */
+	if (hide_stdout) {
+		devnull = open("/dev/null", O_WRONLY | O_CLOEXEC);
+		if (devnull < 0) {
+			pr_err("open /dev/null: %s", strerror(errno));
+			return -1;
+		}
+	}
+
+	skel->bss->spawn_flags = tree ? TARGET_TREE : 0;
+	__atomic_store_n(&skel->bss->spawn_parent, ts->self_tgid,
+			 __ATOMIC_SEQ_CST);
+	child = fork();
+	if (child == 0) {
+		if (devnull >= 0)
+			dup2(devnull, STDOUT_FILENO);
+		execvp(cmd[0], cmd);
+		fprintf(stderr, "observer: cannot run %s: %s\n", cmd[0],
+			strerror(errno));
+		_exit(127);
+	}
+	__atomic_store_n(&skel->bss->spawn_parent, 0, __ATOMIC_SEQ_CST);
+	if (devnull >= 0)
+		close(devnull);
+	if (child < 0) {
+		pr_err("fork: %s", strerror(errno));
+		return -1;
+	}
+
+	if (!track_spawned(ts, child, cmd[0])) {
+		pr_err("the command (PID %d) was not registered", child);
+		kill(child, SIGKILL);
+		waitpid(child, NULL, 0);
+		return -1;
+	}
+	pr_info("started PID %d: %s", child, cmd[0]);
+	return child;
 }

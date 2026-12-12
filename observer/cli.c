@@ -9,9 +9,12 @@
 
 static const char usage_text[] =
 	"Usage: %s [options] PID [PID...]\n"
+	"       %s [options] [PID...] -- COMMAND [ARG...]\n"
 	"\n"
-	"Attach to the given processes and print one JSON line per process\n"
-	"for every sampling interval.\n"
+	"Attach to the given processes, or run COMMAND and observe it from "
+	"its\n"
+	"first instruction, and print one JSON line per process for every\n"
+	"sampling interval. Stops when every observed process has exited.\n"
 	"\n"
 	"Options:\n"
 	"  -i, --interval MS     sampling interval in ms (default 1000)\n"
@@ -28,7 +31,7 @@ static const char usage_text[] =
 
 void usage(FILE *f, const char *prog)
 {
-	fprintf(f, usage_text, prog);
+	fprintf(f, usage_text, prog, prog);
 }
 
 int parse_pid(const char *str, pid_t *pid)
@@ -125,7 +128,17 @@ int parse_args(int argc, char **argv, struct obs_config *cfg)
 		}
 	}
 
+	/* getopt consumes a "--" that comes right after the options. */
+	if (optind > 1 && !strcmp(argv[optind - 1], "--") && optind < argc) {
+		cfg->cmd = &argv[optind];
+		argc = optind;
+	}
 	for (i = optind; i < argc; i++) {
+		if (!strcmp(argv[i], "--")) {
+			if (i + 1 < argc)
+				cfg->cmd = &argv[i + 1];
+			break;
+		}
 		if (cfg->npids == MAX_TARGETS) {
 			fprintf(stderr, "too many PIDs (max %d)\n",
 				MAX_TARGETS);
@@ -138,8 +151,8 @@ int parse_args(int argc, char **argv, struct obs_config *cfg)
 		cfg->npids++;
 	}
 
-	if (!cfg->npids) {
-		fprintf(stderr, "no PID given\n");
+	if (!cfg->npids && !cfg->cmd) {
+		fprintf(stderr, "no PID or command given\n");
 		return -1;
 	}
 	return 0;

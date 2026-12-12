@@ -21,6 +21,14 @@ const volatile __u64 pidns_ino;
  */
 __u32 next_slot;
 
+/*
+ * Spawn mode: the observer's own global tgid while it forks the command
+ * to run, and the flags to give that child. Set and cleared by user
+ * space around fork().
+ */
+__u32 spawn_parent;
+__u32 spawn_flags;
+
 /* Observed processes: global tgid -> slot and namespace PID. */
 struct {
 	__uint(type, BPF_MAP_TYPE_HASH);
@@ -227,8 +235,8 @@ new_event(__u32 type, struct task_struct *task, __u32 slot)
  * from its first instruction: register it before it ever runs.
  */
 static __always_inline void add_child(struct task_struct *parent,
-				      struct task_struct *child,
-				      const struct target_info *pt)
+				      struct task_struct *child, __u32 flags,
+				      __u32 parent_slot)
 {
 	struct target_info info = {};
 	struct thread_state init = {};
@@ -239,13 +247,13 @@ static __always_inline void add_child(struct task_struct *parent,
 	info.slot = __sync_fetch_and_add(&next_slot, 1);
 	if (info.slot >= MAX_TARGETS) {
 		/* Out of slots: the loss shows in the parent's stats. */
-		s = slot_stats(pt->slot);
+		s = slot_stats(parent_slot);
 		if (s)
 			s->dropped_events++;
 		return;
 	}
 	info.ns_tgid = ns_pid_of(BPF_CORE_READ(child, thread_pid));
-	info.flags = pt->flags;
+	info.flags = flags;
 	if (bpf_map_update_elem(&targets, &tgid, &info, BPF_NOEXIST))
 		return;
 
@@ -278,11 +286,15 @@ int BPF_PROG(on_fork, struct task_struct *parent, struct task_struct *child)
 	struct event *e;
 
 	t = lookup_target(ptgid);
-	if (!t)
+	if (!t) {
+		/* The command the observer was asked to run. */
+		if (spawn_parent && ptgid == spawn_parent && tgid != ptgid)
+			add_child(parent, child, spawn_flags, 0);
 		return 0;
+	}
 	if (tgid != ptgid) {
 		if (t->flags & TARGET_TREE)
-			add_child(parent, child, t);
+			add_child(parent, child, t->flags, t->slot);
 		return 0;
 	}
 
