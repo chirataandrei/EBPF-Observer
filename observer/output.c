@@ -1,28 +1,186 @@
-/* JSON output. */
+/*
+ * JSON output: one object per line (JSON Lines). A tiny writer keeps track
+ * of commas so the callers only name keys and values.
+ */
+#include <string.h>
 #include <time.h>
+#include <sys/utsname.h>
 
 #include "obs.h"
 
-void print_sample(FILE *out, pid_t pid, const struct syscall_stats *s)
+#define JW_MAX_DEPTH 8
+
+static struct {
+	FILE *f;
+	int depth;
+	bool first[JW_MAX_DEPTH];
+} jw;
+
+void output_init(FILE *f)
+{
+	jw.f = f;
+}
+
+static void jw_sep(const char *key)
+{
+	if (!jw.first[jw.depth])
+		fputc(',', jw.f);
+	jw.first[jw.depth] = false;
+	if (key)
+		fprintf(jw.f, "\"%s\":", key);
+}
+
+static void jw_push(char c)
+{
+	fputc(c, jw.f);
+	if (jw.depth < JW_MAX_DEPTH - 1)
+		jw.depth++;
+	jw.first[jw.depth] = true;
+}
+
+static void jw_pop(char c)
+{
+	fputc(c, jw.f);
+	if (jw.depth > 0)
+		jw.depth--;
+}
+
+void jw_begin(void)
+{
+	jw.depth = 0;
+	jw.first[0] = true;
+	jw_push('{');
+}
+
+void jw_end(void)
+{
+	jw_pop('}');
+	fputc('\n', jw.f);
+	fflush(jw.f);
+}
+
+void jw_obj_begin(const char *key)
+{
+	jw_sep(key);
+	jw_push('{');
+}
+
+void jw_obj_end(void)
+{
+	jw_pop('}');
+}
+
+void jw_arr_begin(const char *key)
+{
+	jw_sep(key);
+	jw_push('[');
+}
+
+void jw_arr_end(void)
+{
+	jw_pop(']');
+}
+
+void jw_u64(const char *key, unsigned long long v)
+{
+	jw_sep(key);
+	fprintf(jw.f, "%llu", v);
+}
+
+void jw_i64(const char *key, long long v)
+{
+	jw_sep(key);
+	fprintf(jw.f, "%lld", v);
+}
+
+void jw_dbl(const char *key, double v, int decimals)
+{
+	jw_sep(key);
+	fprintf(jw.f, "%.*f", decimals, v);
+}
+
+void jw_str(const char *key, const char *v)
+{
+	const unsigned char *p;
+
+	jw_sep(key);
+	fputc('"', jw.f);
+	for (p = (const unsigned char *)v; *p; p++) {
+		if (*p == '"' || *p == '\\')
+			fprintf(jw.f, "\\%c", *p);
+		else if (*p < 0x20 || *p >= 0x7f)
+			fprintf(jw.f, "\\u%04x", *p);
+		else
+			fputc(*p, jw.f);
+	}
+	fputc('"', jw.f);
+}
+
+void jw_u64_array(const char *key, const __u64 *v, int n)
+{
+	int i;
+
+	jw_arr_begin(key);
+	for (i = 0; i < n; i++)
+		jw_u64(NULL, v[i]);
+	jw_arr_end();
+}
+
+/* Every line starts the same way: wall-clock seconds, then its kind. */
+void jw_begin_event(const char *event)
+{
+	jw_begin();
+	jw_i64("timestamp", (long long)time(NULL));
+	jw_str("event", event);
+}
+
+void print_meta(const struct obs_config *cfg)
+{
+	static const __u64 syscall_bounds[] = {10, 100, 1000, 10000};
+	__u64 lat_bounds[LAT_BUCKETS - 1];
+	struct utsname u;
+	__u64 b = 1;
+	int i;
+
+	for (i = 0; i < LAT_BUCKETS - 1; i++, b *= 10)
+		lat_bounds[i] = b;
+	if (uname(&u))
+		memset(&u, 0, sizeof(u));
+
+	jw_begin_event("meta");
+	jw_u64("schema_version", SCHEMA_VERSION);
+	jw_u64("interval_ms", cfg->interval_ms);
+	jw_str("arch", u.machine);
+	jw_str("kernel", u.release);
+	/* Upper bounds of every bucket but the last, which is open. */
+	jw_u64_array("syscall_histogram_bounds_us", syscall_bounds,
+		     SYSCALL_HIST_BUCKETS - 1);
+	jw_u64_array("latency_histogram_bounds_us", lat_bounds,
+		     LAT_BUCKETS - 1);
+	jw_arr_begin("targets");
+	for (i = 0; i < cfg->npids; i++)
+		jw_i64(NULL, cfg->pids[i]);
+	jw_arr_end();
+	jw_end();
+}
+
+void print_sample(pid_t pid, __u64 elapsed_ns, const struct proc_stats *s)
 {
 	unsigned long long calls = 0;
 	int b;
 
+	/* syscall_count is the histogram total, so the two always agree. */
 	for (b = 0; b < SYSCALL_HIST_BUCKETS; b++)
-		calls += s->duration_hist[b];
+		calls += s->syscall_hist[b];
 
-	fprintf(out, "{\"timestamp\":%lld,\"pid\":%d", (long long)time(NULL),
-		pid);
-	fprintf(out, ",\"syscall_count\":%llu", calls);
-	fprintf(out, ",\"syscall_errors\":%llu", (unsigned long long)s->errors);
-	fprintf(out, ",\"unmatched_exits\":%llu",
-		(unsigned long long)s->unmatched_exits);
-	fprintf(out, ",\"start_failures\":%llu",
-		(unsigned long long)s->start_failures);
-	fprintf(out, ",\"syscall_duration_histogram\":[");
-	for (b = 0; b < SYSCALL_HIST_BUCKETS; b++)
-		fprintf(out, "%s%llu", b ? "," : "",
-			(unsigned long long)s->duration_hist[b]);
-	fprintf(out, "]}\n");
-	fflush(out);
+	jw_begin_event("sample");
+	jw_i64("pid", pid);
+	jw_u64("interval_ms", (elapsed_ns + 500000) / 1000000);
+	jw_u64("syscall_count", calls);
+	jw_u64("syscall_errors", s->syscall_errors);
+	jw_u64("unmatched_exits", s->unmatched_exits);
+	jw_u64("start_failures", s->start_failures);
+	jw_u64_array("syscall_duration_histogram", s->syscall_hist,
+		     SYSCALL_HIST_BUCKETS);
+	jw_end();
 }

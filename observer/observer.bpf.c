@@ -23,7 +23,7 @@ struct {
 	__uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
 	__uint(max_entries, 1);
 	__type(key, __u32);
-	__type(value, struct syscall_stats);
+	__type(value, struct proc_stats);
 } stats SEC(".maps");
 
 /* target_tgid is a PID in the observer's PID namespace */
@@ -36,7 +36,7 @@ static __always_inline bool is_target(void)
 	return ns.tgid == target_tgid;
 }
 
-static __always_inline struct syscall_stats *this_cpu_stats(void)
+static __always_inline struct proc_stats *this_cpu_stats(void)
 {
 	__u32 zero = 0;
 
@@ -56,12 +56,26 @@ static __always_inline __u32 duration_bucket(__u64 ns)
 	return 4;
 }
 
+/* Bucket for the *_histogram_us metrics (LAT_BUCKETS, powers of ten). */
+static __always_inline __u32 lat_bucket(__u64 ns)
+{
+	__u64 bound = NSEC_PER_USEC;
+	__u32 b;
+
+	for (b = 0; b < LAT_BUCKETS - 1; b++) {
+		if (ns < bound)
+			return b;
+		bound *= 10;
+	}
+	return LAT_BUCKETS - 1;
+}
+
 SEC("tracepoint/raw_syscalls/sys_enter")
 int on_sys_enter(void *ctx)
 {
 	__u64 pid_tgid = bpf_get_current_pid_tgid();
 	__u64 ts;
-	struct syscall_stats *s;
+	struct proc_stats *s;
 
 	if (!is_target())
 		return 0;
@@ -79,7 +93,7 @@ SEC("tracepoint/raw_syscalls/sys_exit")
 int on_sys_exit(struct trace_event_raw_sys_exit *ctx)
 {
 	__u64 pid_tgid = bpf_get_current_pid_tgid();
-	struct syscall_stats *s;
+	struct proc_stats *s;
 	__u64 *start;
 	__u64 now;
 
@@ -97,11 +111,11 @@ int on_sys_exit(struct trace_event_raw_sys_exit *ctx)
 		return 0;
 	}
 
-	s->duration_hist[duration_bucket(now - *start)]++;
+	s->syscall_hist[duration_bucket(now - *start)]++;
 	bpf_map_delete_elem(&syscall_start, &pid_tgid);
 
 	if (ctx->ret < 0)
-		s->errors++;
+		s->syscall_errors++;
 	return 0;
 }
 

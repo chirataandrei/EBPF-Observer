@@ -43,7 +43,24 @@ int parse_pid(const char *str, pid_t *pid);
 int parse_args(int argc, char **argv, struct obs_config *cfg);
 void usage(FILE *f, const char *prog);
 
-/* output.c */
-void print_sample(FILE *out, pid_t pid, const struct syscall_stats *s);
+/* output.c: JSON Lines writer */
+#define SCHEMA_VERSION 2
+
+void output_init(FILE *f);
+void jw_begin(void);
+void jw_begin_event(const char *event);
+void jw_end(void);
+void jw_obj_begin(const char *key);
+void jw_obj_end(void);
+void jw_arr_begin(const char *key);
+void jw_arr_end(void);
+void jw_u64(const char *key, unsigned long long v);
+void jw_i64(const char *key, long long v);
+void jw_dbl(const char *key, double v, int decimals);
+void jw_str(const char *key, const char *v);
+void jw_u64_array(const char *key, const __u64 *v, int n);
+
+void print_meta(const struct obs_config *cfg);
+void print_sample(pid_t pid, __u64 elapsed_ns, const struct proc_stats *s);
 
 #endif /* OBS_H */

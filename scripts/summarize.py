@@ -3,6 +3,10 @@
 
 Usage: scripts/summarize.py [results_dir]
 
+Only "sample" lines are used (schema 2 also has "meta" and event lines;
+schema 1 files have no "event" key and contain only samples). A file that
+holds several processes gets one row per process.
+
 Seconds with no syscalls (before the workload starts, after it ends) are
 dropped, so the averages describe the time the process was working.
 """
@@ -19,9 +23,20 @@ def load(path):
     with open(path) as f:
         for line in f:
             line = line.strip()
-            if line:
-                rows.append(json.loads(line))
+            if not line:
+                continue
+            row = json.loads(line)
+            if row.get("event", "sample") == "sample":
+                rows.append(row)
     return rows
+
+
+def by_process(rows):
+    """Group samples by pid, keeping first-seen order."""
+    groups = {}
+    for r in rows:
+        groups.setdefault(r["pid"], []).append(r)
+    return groups
 
 
 def summarize(rows):
@@ -59,7 +74,12 @@ def main():
     data = []
     for path in files:
         workload, ipc, role = split_name(path)
-        data.append((workload, ipc, role, summarize(load(path))))
+        groups = by_process(load(path))
+        for pid, rows in groups.items():
+            label = role
+            if len(groups) > 1:
+                label = f"{role}:{rows[0].get('comm', pid)}"
+            data.append((workload, ipc, label, summarize(rows)))
 
     print("| workload | ipc | role | active s | total calls | calls/s "
           "| errors | unmatched | start fail |")

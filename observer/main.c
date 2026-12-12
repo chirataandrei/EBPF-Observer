@@ -49,34 +49,29 @@ static void install_signals(void)
 	sigaction(SIGTERM, &sa, NULL);
 }
 
-static void stats_add(struct syscall_stats *dst,
-		      const struct syscall_stats *src)
+/* struct proc_stats is all __u64 counters: add and subtract word by word. */
+static void stats_add(struct proc_stats *dst, const struct proc_stats *src)
 {
-	int b;
+	__u64 *d = (__u64 *)dst;
+	const __u64 *s = (const __u64 *)src;
+	size_t i;
 
-	for (b = 0; b < SYSCALL_HIST_BUCKETS; b++)
-		dst->duration_hist[b] += src->duration_hist[b];
-
-	dst->errors += src->errors;
-	dst->unmatched_exits += src->unmatched_exits;
-	dst->start_failures += src->start_failures;
+	for (i = 0; i < PROC_STATS_WORDS; i++)
+		d[i] += s[i];
 }
 
-static void stats_sub(struct syscall_stats *dst,
-		      const struct syscall_stats *src)
+static void stats_sub(struct proc_stats *dst, const struct proc_stats *src)
 {
-	int b;
+	__u64 *d = (__u64 *)dst;
+	const __u64 *s = (const __u64 *)src;
+	size_t i;
 
-	for (b = 0; b < SYSCALL_HIST_BUCKETS; b++)
-		dst->duration_hist[b] -= src->duration_hist[b];
-
-	dst->errors -= src->errors;
-	dst->unmatched_exits -= src->unmatched_exits;
-	dst->start_failures -= src->start_failures;
+	for (i = 0; i < PROC_STATS_WORDS; i++)
+		d[i] -= s[i];
 }
 
-static int read_totals(const struct bpf_map *map, struct syscall_stats *percpu,
-		       int ncpus, struct syscall_stats *total)
+static int read_totals(const struct bpf_map *map, struct proc_stats *percpu,
+		       int ncpus, struct proc_stats *total)
 {
 	__u32 zero = 0;
 	int cpu;
@@ -100,12 +95,12 @@ static int read_totals(const struct bpf_map *map, struct syscall_stats *percpu,
 
 int main(int argc, char **argv)
 {
-	struct syscall_stats prev = {0}, cur, delta;
-	struct syscall_stats *percpu = NULL;
+	struct proc_stats prev = {0}, cur, delta;
+	struct proc_stats *percpu = NULL;
 	struct observer_bpf *skel = NULL;
 	LIBBPF_OPTS(bpf_object_open_opts, open_opts);
 	struct obs_config cfg;
-	__u64 interval_ns, next, end = 0;
+	__u64 interval_ns, next, last, now, end = 0;
 	FILE *out = stdout;
 	struct stat st;
 	int ret = 1;
@@ -168,14 +163,18 @@ int main(int argc, char **argv)
 		goto out;
 	}
 
+	output_init(out);
+	print_meta(&cfg);
+
 	install_signals();
 	pr_info("watching PID %d every %u ms; Ctrl-C to stop", pid,
 		cfg.interval_ms);
 
 	interval_ns = (__u64)cfg.interval_ms * 1000000ULL;
-	next = now_ns() + interval_ns;
+	last = now_ns();
+	next = last + interval_ns;
 	if (cfg.duration_s)
-		end = now_ns() + (__u64)cfg.duration_s * 1000000000ULL;
+		end = last + (__u64)cfg.duration_s * 1000000000ULL;
 
 	while (!stopping) {
 		if (!sleep_until(next) || stopping)
@@ -184,6 +183,7 @@ int main(int argc, char **argv)
 		next += interval_ns;
 
 		err = read_totals(skel->maps.stats, percpu, ncpus, &cur);
+		now = now_ns();
 		if (err) {
 			pr_err("failed to read stats: %s", strerror(-err));
 			goto out;
@@ -191,7 +191,8 @@ int main(int argc, char **argv)
 		delta = cur;
 		stats_sub(&delta, &prev);
 		prev = cur;
-		print_sample(out, pid, &delta);
+		print_sample(pid, now - last, &delta);
+		last = now;
 
 		if (end && next > end + interval_ns / 2)
 			break;
