@@ -8,7 +8,7 @@ Punct de pornire pentru o sesiune nouă. Spune ce e gata, cum se lucrează în p
 |---|---|
 | [README.md](../README.md) | enunțul temei: TODO 1–6, lista de bonus, punctaj |
 | [observer/README.md](../observer/README.md) | definițiile metricilor de bonus și numele cheilor JSON |
-| [REPORT.pdf](../REPORT.pdf) | **raportul final**: analiza cerută de enunț, câte o secțiune pe funcționalitate de bonus și cum am lucrat. Sursa Markdown și scriptul care a generat PDF-ul (`REPORT.md`, `scripts/report-pdf.sh`) sunt în istoricul git, la commit-ul `moved the phase documents to docs/` |
+| [REPORT.pdf](../REPORT.pdf) | **raportul final**: analiza cerută de enunț, câte o secțiune pe funcționalitate de bonus și cum am lucrat. O versiune mai veche a sursei Markdown și scriptul care a generat PDF-ul (`REPORT.md`, `scripts/report-pdf.sh`) sunt în istoricul git, la commit-ul `moved the phase documents to docs/` |
 | [TODO1-6.md](TODO1-6.md), [ARHITECTURA.md](ARHITECTURA.md) | partea obligatorie; arhitectura de după TODO 1–6 și, în secțiunea 7, cea a observer-ului final |
 | [PLAN.md](PLAN.md) | planul complet al bonusului: fazele P, 0–6, pașii, prioritățile, riscurile |
 | [FAZA0.md](FAZA0.md) | fundația: module, opțiuni, logging, mai multe procese, `threads`, ring buffer, `--tree`, modul spawn |
@@ -63,8 +63,10 @@ scripts/validate-mem-io.py [DIR]      # page faults, RSS, I/O și block I/O faț
 scripts/symbolize.py OUT.json [--search PATH]
 scripts/plot.py [results] [-o plots]  # grafice PNG (cere python3-matplotlib)
 scripts/compare-tools.py WORKLOAD IPC | -- CMD   # observer față de strace -c, perf trace -s, bpftrace
-scripts/overhead.py [-n RULĂRI] [WORKLOAD:IPC...]  # timp cu / fără observer -> results/overhead/overhead.json
+scripts/overhead.py [-n RULĂRI] [WORKLOAD:IPC...]  # timp cu / fără observer -> runs/overhead/overhead.json
 ```
+
+**Rulările noi merg în `runs/`, nu în `results/`.** `run.sh` (deci și `scripts/run-all.sh` și `scripts/scenario.sh`) și `scripts/overhead.py` scriu implicit în `runs/`, care nu e în git. `results/` ține rulările din care a fost scris raportul și nu e suprascris; ele au fost făcute cu `RESULTS_DIR=results` (respectiv `-o results/overhead/overhead.json`).
 
 **`run.sh` pornește procesul observat oprit** (`SIGSTOP` într-un subshell, înainte de `exec`) și îl continuă după ce observer-ul și-a scris linia `meta`. Fiecare fișier din `results/` acoperă deci procesul de la prima instrucțiune, inclusiv la `market-data` (100 de mesaje, ~10 ms). Detalii și efecte secundare în [FAZA6.md](FAZA6.md). Variabile de mediu: `OBSERVER_ARGS`, `RUN_NAME`, `RESULTS_DIR`, `CONSUMER_CGROUP`, `WORKLOAD_BIN`, `SC_CONSUMERS`, `SC_APP`.
 

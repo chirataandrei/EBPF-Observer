@@ -331,7 +331,7 @@ Acestea sunt **așteptări**, nu rezultate. Raportul trebuie să le confirme sau
     ├─ io-net-producer &         → PID P   (creează socket-ul, așteaptă accept)
     ├─ sleep 0.5
     ├─ ( kill -STOP $BASHPID; exec io-net-consumer ) &   → PID C, oprit înainte de exec
-    ├─ sudo observer C > results/io-intensive-net-consumer.json &
+    ├─ sudo observer C > runs/io-intensive-net-consumer.json &   (results/ nu e suprascris; RESULTS_DIR alege alt director)
     ├─ așteaptă linia meta       (observer-ul o scrie după ce s-a atașat)
     ├─ kill -CONT C                       (consumer-ul pornește, deja observat)
     │

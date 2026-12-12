@@ -2,7 +2,8 @@
 # Run every workload/IPC/role combination through run.sh.
 # Usage: scripts/run-all.sh [workload...]
 #   no arguments: market-data market-data-long cpu-intensive io-intensive
-# Output: results/<workload>-<ipc>-<role>.json (see run.sh)
+# Output: runs/<workload>-<ipc>-<role>.json (see run.sh; RESULTS_DIR
+#         chooses another directory)
 
 set -uo pipefail
 

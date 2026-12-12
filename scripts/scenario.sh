@@ -35,7 +35,8 @@
 #                             scenarios/shared-libs/scenario.h); each
 #                             scenario has its own defaults
 #          OBSERVER_ARGS      extra observer options, as for run.sh
-# Output:  results/scenario-<scenario>-<ipc>-<role>.json
+# Output:  runs/scenario-<scenario>-<ipc>-<role>.json (RESULTS_DIR chooses
+#          another directory, see run.sh)
 
 set -euo pipefail
 

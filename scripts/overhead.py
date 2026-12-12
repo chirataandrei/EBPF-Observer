@@ -33,7 +33,9 @@ runs and run time of every BPF program gives the cost per event in ns.
 That run is not timed, because collecting those statistics costs too.
 
 Prints Markdown tables and writes the raw figures to OUT.json (default
-results/overhead/overhead.json), which scripts/plot.py turns into a chart.
+runs/overhead/overhead.json, so that the figures of the report in
+results/overhead/ are not overwritten), which scripts/plot.py turns into a
+chart.
 """
 import argparse
 import json
@@ -294,7 +296,7 @@ def main():
         description="Overhead of the observer on the workloads.")
     ap.add_argument("-n", "--runs", type=int, default=5)
     ap.add_argument("-o", "--output",
-                    default=os.path.join(ROOT, "results", "overhead",
+                    default=os.path.join(ROOT, "runs", "overhead",
                                          "overhead.json"))
     ap.add_argument("--levels", default=",".join(LEVELS),
                     help="comma separated subset of: " + ", ".join(LEVELS))

@@ -15,8 +15,10 @@
 #               adds --app for the producer and the consumer binary
 #             WORKLOAD_BIN: directory of the workload binaries, if not the
 #               ones Bazel built (bazel-bin/<workload>)
-#             RESULTS_DIR: directory of the output file instead of results/
-# Output:     results/<workload>-<ipc>-<role>.json (one JSON object per line)
+#             RESULTS_DIR: directory of the output file instead of runs/
+# Output:     runs/<workload>-<ipc>-<role>.json (one JSON object per line)
+#             results/ holds the runs the report was written from; a new
+#             run never overwrites them unless RESULTS_DIR=results is set
 #             exits with 1 if the observer collected no samples
 #
 # An observed process starts stopped and goes on once the observer is
@@ -78,7 +80,7 @@ app_args=()
 if [ "$workload" = scenarios ] && [ "${SC_APP:-0}" = 1 ]; then
 	app_args=(--app "$wbin/$prefix-$ipc-producer" --app "$wbin/$prefix-$ipc-consumer")
 fi
-results=${RESULTS_DIR:-$root/results}
+results=${RESULTS_DIR:-$root/runs}
 out=$results/${RUN_NAME:-$workload-$ipc-$role}.json
 mkdir -p "$results"
 

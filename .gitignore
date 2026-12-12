@@ -5,6 +5,12 @@ bazel-ebpf-observer
 bazel-*
 .claude/settings.local.json
 
+# new runs (run.sh, scripts/overhead.py); results/ holds the committed ones
+/runs/
+
+# submission archive
+/*.zip
+
 # generated test input for market-data-long
 market-data-long/updates.txt
 
