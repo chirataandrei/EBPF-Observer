@@ -28,17 +28,6 @@ static __u64 now_ns(void)
 	return (__u64)ts.tv_sec * 1000000000ULL + ts.tv_nsec;
 }
 
-/* Sleep until an absolute CLOCK_MONOTONIC deadline; false if interrupted. */
-static bool sleep_until(__u64 deadline_ns)
-{
-	struct timespec ts = {
-		.tv_sec = deadline_ns / 1000000000ULL,
-		.tv_nsec = deadline_ns % 1000000000ULL,
-	};
-
-	return clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL) == 0;
-}
-
 static void install_signals(void)
 {
 	struct sigaction sa = {.sa_handler = on_signal};
@@ -49,7 +38,31 @@ static void install_signals(void)
 	sigaction(SIGTERM, &sa, NULL);
 }
 
-/* Print one sample line per target and remember the new totals. */
+/*
+ * A missed process_exit event (full ring buffer) must not keep us running
+ * forever: also check that the process still exists. kill(pid, 0) only
+ * asks the kernel, it does not read any metric.
+ */
+static void check_alive(struct targets *ts)
+{
+	int i;
+
+	for (i = 0; i < ts->n; i++) {
+		struct target *t = &ts->list[i];
+
+		if (!t->exited && kill(t->pid, 0) && errno == ESRCH) {
+			pr_warn("PID %d is gone but its exit was not seen",
+				t->pid);
+			t->exited = true;
+		}
+	}
+}
+
+/*
+ * Print one sample line per target and remember the new totals. Targets
+ * that exited get this last sample (their final partial interval) and are
+ * then dropped.
+ */
 static int sample(struct targets *ts, struct proc_stats *percpu, int ncpus,
 		  __u64 elapsed_ns)
 {
@@ -59,6 +72,7 @@ static int sample(struct targets *ts, struct proc_stats *percpu, int ncpus,
 	size_t w;
 	int i, err;
 
+	check_alive(ts);
 	for (i = 0; i < ts->n; i++) {
 		struct target *t = &ts->list[i];
 
@@ -77,6 +91,9 @@ static int sample(struct targets *ts, struct proc_stats *percpu, int ncpus,
 		t->prev = cur;
 		print_sample(t, elapsed_ns, &delta);
 	}
+	for (i = ts->n - 1; i >= 0; i--)
+		if (ts->list[i].exited)
+			target_remove(ts, &ts->list[i]);
 	return 0;
 }
 
@@ -85,11 +102,13 @@ int main(int argc, char **argv)
 	LIBBPF_OPTS(bpf_object_open_opts, open_opts);
 	struct proc_stats *percpu = NULL;
 	struct observer_bpf *skel = NULL;
+	struct ring_buffer *rb = NULL;
 	static struct targets ts;
 	struct obs_config cfg;
 	__u64 interval_ns, next, last, now, end = 0;
 	FILE *out = stdout;
 	struct stat st;
+	int timeout_ms;
 	int ret = 1;
 	int ncpus;
 	int err;
@@ -157,6 +176,10 @@ int main(int argc, char **argv)
 	output_init(out);
 	print_meta(&cfg, &ts);
 
+	rb = events_open(&ts, bpf_map__fd(skel->maps.events));
+	if (!rb)
+		goto out;
+
 	install_signals();
 	pr_info("sampling every %u ms; Ctrl-C to stop", cfg.interval_ms);
 
@@ -166,23 +189,43 @@ int main(int argc, char **argv)
 	if (cfg.duration_s)
 		end = last + (__u64)cfg.duration_s * 1000000000ULL;
 
+	/*
+	 * Wait for events until the next sampling deadline. A signal makes
+	 * ring_buffer__poll() return early and ends the loop without
+	 * emitting a partial interval.
+	 */
 	while (!stopping) {
-		if (!sleep_until(next) || stopping)
-			break; /* don't emit a partial interval */
+		now = now_ns();
+		if (now < next) {
+			timeout_ms = (next - now + 999999) / 1000000;
+			err = ring_buffer__poll(rb, timeout_ms);
+			if (err < 0 && err != -EINTR) {
+				pr_err("ring buffer poll failed: %s",
+				       strerror(-err));
+				goto out;
+			}
+			continue;
+		}
+
 		/* Fixed deadlines: no drift from the time spent sampling. */
 		next += interval_ns;
-
-		now = now_ns();
+		/* Events that happened before the sample come before it. */
+		ring_buffer__consume(rb);
 		if (sample(&ts, percpu, ncpus, now - last))
 			goto out;
 		last = now;
 
+		if (!ts.n) {
+			pr_info("all observed processes have exited");
+			break;
+		}
 		if (end && next > end + interval_ns / 2)
 			break;
 	}
 	ret = 0;
 
 out:
+	ring_buffer__free(rb);
 	observer_bpf__destroy(skel);
 	free(percpu);
 	if (out && out != stdout)

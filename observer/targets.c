@@ -230,3 +230,37 @@ int target_read(struct targets *ts, const struct target *t,
 	}
 	return 0;
 }
+
+/*
+ * Forget a process that has exited: drop it from the targets map and
+ * remove any threads map entries it left behind (a thread that exited
+ * between the task scan and its registration, for example).
+ */
+void target_remove(struct targets *ts, struct target *t)
+{
+	struct bpf_map *threads = ts->skel->maps.threads;
+	struct thread_state st;
+	__u32 key, next, *prev = NULL;
+	__u32 stale[64];
+	int nstale = 0, i;
+
+	bpf_map__delete_elem(ts->skel->maps.targets, &t->tgid, sizeof(t->tgid),
+			     0);
+
+	while (!bpf_map__get_next_key(threads, prev, &next, sizeof(next))) {
+		if (!bpf_map__lookup_elem(threads, &next, sizeof(next), &st,
+					  sizeof(st), 0) &&
+		    st.tgid == t->tgid && nstale < 64)
+			stale[nstale++] = next;
+		key = next;
+		prev = &key;
+	}
+	for (i = 0; i < nstale; i++)
+		bpf_map__delete_elem(threads, &stale[i], sizeof(stale[i]), 0);
+	if (nstale)
+		pr_debug("removed %d stale thread entries of PID %d", nstale,
+			 t->pid);
+
+	pr_debug("no longer observing PID %d", t->pid);
+	*t = ts->list[--ts->n];
+}

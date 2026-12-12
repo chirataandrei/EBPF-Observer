@@ -33,6 +33,10 @@ struct proc_stats {
 	__u64 unmatched_exits;
 	/* Entry timestamps that could not be stored. */
 	__u64 start_failures;
+
+	/* Observer diagnostics. */
+	/* Events lost because the ring buffer was full. */
+	__u64 dropped_events;
 };
 
 #define PROC_STATS_WORDS (sizeof(struct proc_stats) / sizeof(__u64))
@@ -70,6 +74,42 @@ struct thread_state {
 	/* Number of the syscall in progress. */
 	__u32 sc_nr;
 	__u32 _pad;
+};
+
+/* Ring buffer size; a power of two multiple of the page size. */
+#define RINGBUF_BYTES (1 << 20)
+
+enum event_type {
+	EV_THREAD_START = 1,
+	EV_THREAD_EXIT,
+	EV_PROCESS_EXIT,
+	EV_PROCESS_EXEC,
+};
+
+/* One record in the events ring buffer. */
+struct event {
+	/* bpf_ktime_get_ns(), CLOCK_MONOTONIC. */
+	__u64 ts_ns;
+	__u32 type;
+	__u32 cpu;
+	/* Global IDs of the task the event is about. */
+	__u32 tgid;
+	__u32 tid;
+	/* The same in the observer's PID namespace. */
+	__u32 ns_tgid;
+	__u32 ns_tid;
+	char comm[OBS_COMM_LEN];
+	union {
+		/* EV_THREAD_START */
+		struct {
+			__u32 parent_ns_tid;
+			__u32 _pad;
+		} start;
+		/* EV_THREAD_EXIT */
+		struct {
+			__u64 lifetime_ns;
+		} exit;
+	};
 };
 
 /* One record per task, written by the iter/task program. */

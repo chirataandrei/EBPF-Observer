@@ -188,5 +188,6 @@ void print_sample(const struct target *t, __u64 elapsed_ns,
 	jw_u64("start_failures", s->start_failures);
 	jw_u64_array("syscall_duration_histogram", s->syscall_hist,
 		     SYSCALL_HIST_BUCKETS);
+	jw_u64("dropped_events", s->dropped_events);
 	jw_end();
 }

@@ -1,6 +1,7 @@
 #include "vmlinux.h"
 #include <bpf/bpf_helpers.h>
 #include <bpf/bpf_core_read.h>
+#include <bpf/bpf_tracing.h>
 #include "observer.h"
 
 #define NSEC_PER_USEC 1000ULL
@@ -37,6 +38,12 @@ struct {
 	__type(key, __u32);
 	__type(value, struct proc_stats);
 } stats SEC(".maps");
+
+/* Individual events for user space (thread lifecycle, ...). */
+struct {
+	__uint(type, BPF_MAP_TYPE_RINGBUF);
+	__uint(max_entries, RINGBUF_BYTES);
+} events SEC(".maps");
 
 static __always_inline struct target_info *lookup_target(__u32 tgid)
 {
@@ -178,13 +185,114 @@ int on_sys_exit(struct trace_event_raw_sys_exit *ctx)
 	return 0;
 }
 
-/* Fires once per exiting thread, in the context of that thread. */
-SEC("tracepoint/sched/sched_process_exit")
-int on_thread_exit(void *ctx)
+/*
+ * Reserve an event about task and fill in the common header. On a full
+ * ring buffer the loss is counted in the process's stats, so it shows up
+ * in the JSON instead of going unnoticed.
+ */
+static __always_inline struct event *
+new_event(__u32 type, struct task_struct *task, __u32 slot)
 {
-	__u32 tid = (__u32)bpf_get_current_pid_tgid();
+	struct proc_stats *s;
+	struct event *e;
+
+	e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
+	if (!e) {
+		s = slot_stats(slot);
+		if (s)
+			s->dropped_events++;
+		return NULL;
+	}
+
+	e->ts_ns = bpf_ktime_get_ns();
+	e->type = type;
+	e->cpu = bpf_get_smp_processor_id();
+	e->tgid = BPF_CORE_READ(task, tgid);
+	e->tid = BPF_CORE_READ(task, pid);
+	e->ns_tid = ns_pid_of(BPF_CORE_READ(task, thread_pid));
+	e->ns_tgid = ns_pid_of(BPF_CORE_READ(task, group_leader, thread_pid));
+	BPF_CORE_READ_STR_INTO(&e->comm, task, comm);
+	__builtin_memset(&e->exit, 0, sizeof(e->exit));
+	return e;
+}
+
+/*
+ * A new task. For a thread of an observed process (same tgid as the
+ * parent) create its state and emit thread_start.
+ */
+SEC("tp_btf/sched_process_fork")
+int BPF_PROG(on_fork, struct task_struct *parent, struct task_struct *child)
+{
+	struct thread_state init = {};
+	__u32 tgid = BPF_CORE_READ(child, tgid);
+	__u32 tid = BPF_CORE_READ(child, pid);
+	struct target_info *t;
+	struct event *e;
+
+	if (tgid != BPF_CORE_READ(parent, tgid))
+		return 0; /* a new process, not a thread */
+	t = lookup_target(tgid);
+	if (!t)
+		return 0;
+
+	init.tgid = tgid;
+	init.slot = t->slot;
+	bpf_map_update_elem(&threads, &tid, &init, BPF_NOEXIST);
+
+	e = new_event(EV_THREAD_START, child, t->slot);
+	if (!e)
+		return 0;
+	e->start.parent_ns_tid = ns_pid_of(BPF_CORE_READ(parent, thread_pid));
+	bpf_ringbuf_submit(e, 0);
+	return 0;
+}
+
+/*
+ * Fires once per exiting thread, in the context of that thread. The last
+ * thread to exit also reports the end of the process: signal->live has
+ * already been decremented when this tracepoint runs.
+ */
+SEC("tp_btf/sched_process_exit")
+int BPF_PROG(on_task_exit, struct task_struct *task)
+{
+	__u32 tgid = BPF_CORE_READ(task, tgid);
+	__u32 tid = BPF_CORE_READ(task, pid);
+	struct target_info *t;
+	struct event *e;
 
 	bpf_map_delete_elem(&threads, &tid);
+	t = lookup_target(tgid);
+	if (!t)
+		return 0;
+
+	e = new_event(EV_THREAD_EXIT, task, t->slot);
+	if (e) {
+		e->exit.lifetime_ns =
+			e->ts_ns - BPF_CORE_READ(task, start_time);
+		bpf_ringbuf_submit(e, 0);
+	}
+
+	if (BPF_CORE_READ(task, signal, live.counter) == 0) {
+		e = new_event(EV_PROCESS_EXIT, task, t->slot);
+		if (e)
+			bpf_ringbuf_submit(e, 0);
+	}
+	return 0;
+}
+
+/* exec() replaces the program, and with it the name we print. */
+SEC("tp_btf/sched_process_exec")
+int BPF_PROG(on_exec, struct task_struct *task)
+{
+	struct target_info *t;
+	struct event *e;
+
+	t = lookup_target(BPF_CORE_READ(task, tgid));
+	if (!t)
+		return 0;
+	e = new_event(EV_PROCESS_EXEC, task, t->slot);
+	if (e)
+		bpf_ringbuf_submit(e, 0);
 	return 0;
 }
 

@@ -1,0 +1,9 @@
+load("@rules_cc//cc:defs.bzl", "cc_binary")
+
+# Small programs with known behaviour, used to check the observer.
+
+cc_binary(
+    name = "threads",
+    srcs = ["threads.c"],
+    linkopts = ["-pthread"],
+)

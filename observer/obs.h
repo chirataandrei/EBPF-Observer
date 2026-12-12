@@ -34,6 +34,8 @@ struct target {
 	/* Index into the per-CPU stats array. */
 	__u32 slot;
 	char comm[OBS_COMM_LEN];
+	/* Saw process_exit: report one last sample, then forget it. */
+	bool exited;
 	/* Counters at the previous sample. */
 	struct proc_stats prev;
 };
@@ -74,6 +76,10 @@ struct target *target_add(struct targets *ts, __u32 tgid, pid_t pid,
 			  const char *comm);
 int target_read(struct targets *ts, const struct target *t,
 		struct proc_stats *percpu, int ncpus, struct proc_stats *total);
+void target_remove(struct targets *ts, struct target *t);
+
+/* events.c */
+struct ring_buffer *events_open(struct targets *ts, int map_fd);
 
 /* output.c: JSON Lines writer */
 #define SCHEMA_VERSION 2
