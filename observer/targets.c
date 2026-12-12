@@ -410,6 +410,7 @@ void target_remove(struct targets *ts, struct target *t)
 		pr_debug("removed %d stale thread entries of PID %d", nstale,
 			 t->pid);
 
+	syscalls_forget(ts, t);
 	pr_debug("no longer observing PID %d", t->pid);
 	*t = ts->list[--ts->n];
 }

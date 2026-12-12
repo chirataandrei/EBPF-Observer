@@ -27,6 +27,45 @@ struct obs_config {
 	int npids;
 	/* Command to run under observation (after "--"), or NULL. */
 	char **cmd;
+	/* Syscalls listed per process and interval (0: no table). */
+	unsigned int per_syscall;
+	/* Slowest syscalls listed per interval, and the threshold. */
+	unsigned int top;
+	unsigned long slow_us;
+	/* latency_alert for syscalls at least this long (0: off). */
+	unsigned long alert_us;
+	/* Record user stacks of slow syscalls. */
+	bool stacks;
+};
+
+/* One syscall's figures for the interval being reported. */
+struct sc_row {
+	__u32 nr;
+	__u64 count;
+	__u64 errors;
+	__u64 total_ns;
+	__u64 max_ns;
+};
+
+/* Cumulative per-syscall counters at the previous sample. */
+struct sc_prev {
+	__u64 count;
+	__u64 errors;
+	__u64 total_ns;
+};
+
+/* A slow syscall, as kept for the slowest_syscalls list. */
+struct slow_rec {
+	pid_t tid;
+	__u32 nr;
+	__s64 ret;
+	__u64 duration_ns;
+	__u64 blocked_ns;
+	__u64 runnable_ns;
+	__u32 switches;
+	/* Frames recorded, -1 if no stack was asked for. */
+	int nframes;
+	struct obs_frame frames[MAX_STACK_DEPTH];
 };
 
 /* One observed process. */
@@ -44,6 +83,14 @@ struct target {
 	__u64 base_cpu_ns;
 	/* Counters at the previous sample. */
 	struct proc_stats prev;
+	/* Per-syscall table (allocated on first use, MAX_SYSCALL_NR). */
+	struct sc_prev *sc_prev;
+	/* This interval's syscalls, sorted by total time. */
+	struct sc_row *sc_rows;
+	int n_sc_rows;
+	/* This interval's slowest syscalls (cfg->top entries), slowest first. */
+	struct slow_rec *slow;
+	int n_slow;
 };
 
 struct observer_bpf;
@@ -54,6 +101,10 @@ struct targets {
 	int n;
 	/* The observer's own global tgid, for spawn mode. */
 	__u32 self_tgid;
+	const struct obs_config *cfg;
+	int ncpus;
+	/* Current threshold of the slowest_syscalls list (0: off). */
+	__u64 slow_ns;
 };
 
 /* log.c: levels, from most to least severe */
@@ -90,6 +141,11 @@ void target_remove(struct targets *ts, struct target *t);
 void targets_add_inflight(struct targets *ts, struct proc_stats *totals);
 pid_t target_spawn(struct targets *ts, char **cmd, bool tree, bool hide_stdout);
 
+/* syscalls.c */
+const char *syscall_name(__u32 nr);
+int syscalls_sample(struct targets *ts);
+void syscalls_forget(struct targets *ts, struct target *t);
+
 /* events.c */
 struct ring_buffer *events_open(struct targets *ts, int map_fd);
 
@@ -112,9 +168,10 @@ void jw_i64(const char *key, long long v);
 void jw_dbl(const char *key, double v, int decimals);
 void jw_str(const char *key, const char *v);
 void jw_u64_array(const char *key, const __u64 *v, int n);
+void jw_stack(const char *key, const struct obs_frame *f, int n);
 
 void print_meta(const struct obs_config *cfg, const struct targets *ts);
-void print_sample(const struct target *t, __u64 elapsed_ns,
-		  const struct proc_stats *s);
+void print_sample(const struct targets *ts, const struct target *t,
+		  __u64 elapsed_ns, const struct proc_stats *s);
 
 #endif /* OBS_H */

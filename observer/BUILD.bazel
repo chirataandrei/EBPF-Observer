@@ -5,9 +5,25 @@ SET_PATH = 'export PATH="$$PATH:/usr/sbin:/usr/local/sbin"; '
 
 BPFTOOL = "$${BPFTOOL:-bpftool}"
 
-# __TARGET_ARCH_* selects the pt_regs layout used by bpf_tracing.h
-TARGET_ARCH = ('case $$(uname -m) in x86_64) A=x86;; aarch64|arm64) A=arm64;; ' +
-               'riscv64) A=riscv;; s390x) A=s390;; *) A=$$(uname -m);; esac; ')
+# Architecture of the running kernel, from its BTF (vmlinux.h), in A.
+# It can differ from the user space one (uname -m): x86_64 binaries under
+# emulation on an arm64 kernel see x86_64, while BPF programs, pt_regs and
+# syscall numbers are the kernel's.
+KERNEL_ARCH = ('V=$(location :vmlinux_h); ' +
+               "if grep -q '^struct user_pt_regs {' $$V; then A=arm64; " +
+               "elif grep -q 'orig_ax;' $$V; then A=x86; " +
+               'else case $$(uname -m) in x86_64) A=x86;; aarch64|arm64) A=arm64;; ' +
+               'riscv64) A=riscv;; s390x) A=s390;; *) A=$$(uname -m);; esac; fi; ')
+
+# What to feed "clang -E -dM" to get the kernel's __NR_* numbers. arm64
+# uses the generic table with the options of its asm/unistd.h; the host's
+# headers would be wrong for it under emulation.
+SYSCALL_HDR = ('if [ $$A = arm64 ]; then printf "%s\\n" ' +
+               "'#define __BITS_PER_LONG 64' '#define __ARCH_WANT_RENAMEAT' " +
+               "'#define __ARCH_WANT_NEW_STAT' '#define __ARCH_WANT_SET_GET_RLIMIT' " +
+               "'#define __ARCH_WANT_TIME32_SYSCALLS' '#define __ARCH_WANT_SYS_CLONE3' " +
+               "'#define __ARCH_WANT_MEMFD_SECRET' '#include <asm-generic/unistd.h>'; " +
+               "else echo '#include <sys/syscall.h>'; fi")
 
 # Fragments included by observer.bpf.c
 BPF_HDRS = glob(["*.bpf.h"], allow_empty = True)
@@ -31,7 +47,7 @@ genrule(
         ":vmlinux_h",
     ] + BPF_HDRS,
     outs = ["observer.bpf.o"],
-    cmd = TARGET_ARCH + "clang -g -O2 -target bpf -D__TARGET_ARCH_$$A " +
+    cmd = KERNEL_ARCH + "clang -g -O2 -target bpf -D__TARGET_ARCH_$$A " +
           "-mcpu=v3 -Wno-missing-declarations " +
           "-I$(RULEDIR) -I$$(dirname $(location observer.bpf.c)) " +
           "-c $(location observer.bpf.c) -o $@",
@@ -42,6 +58,21 @@ genrule(
     srcs = [":observer_bpf_o"],
     outs = ["observer.skel.h"],
     cmd = SET_PATH + BPFTOOL + " gen skeleton $(location :observer_bpf_o) > $@",
+)
+
+# Syscall names for the per-syscall table, numbered like the running
+# kernel numbers them.
+genrule(
+    name = "syscall_names_h",
+    srcs = [
+        "observer.h",
+        "syscall_names.awk",
+        ":vmlinux_h",
+    ],
+    outs = ["syscall_names.h"],
+    cmd = KERNEL_ARCH + "{ " + SYSCALL_HDR + "; } | clang -E -dM - | " +
+          "awk -v max=$$(sed -n 's/^#define MAX_SYSCALL_NR //p' " +
+          "$(location observer.h)) -f $(location syscall_names.awk) > $@",
 )
 
 cc_library(
@@ -60,7 +91,9 @@ cc_binary(
         "obs.h",
         "observer.h",
         "output.c",
+        "syscalls.c",
         "targets.c",
+        ":syscall_names_h",
     ],
     copts = [
         "-Wall",

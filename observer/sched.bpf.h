@@ -48,13 +48,15 @@ static __always_inline void switch_out(struct thread_state *st, bool preempt,
 		s->voluntary_switches++;
 		st->runnable_ns = 0;
 	}
+	if (st->sc_enter_ns)
+		st->sc_switches++;
 	st->offcpu_ns = now;
 }
 
 static __always_inline void switch_in(struct thread_state *st, __u64 now)
 {
 	struct proc_stats *s = slot_stats(st->slot);
-	__u64 d, from;
+	__u64 d, r, from;
 
 	if (s && st->runnable_ns && now > st->runnable_ns) {
 		d = now - st->runnable_ns;
@@ -65,10 +67,17 @@ static __always_inline void switch_in(struct thread_state *st, __u64 now)
 		d = now - st->offcpu_ns;
 		s->offcpu_ns += d;
 		s->offcpu_hist[lat_bucket(d)]++;
+		r = 0;
 		if (st->runnable_ns) {
 			from = st->runnable_ns > st->offcpu_ns ? st->runnable_ns
 							       : st->offcpu_ns;
-			s->offcpu_runnable_ns += now - from;
+			r = now - from;
+			s->offcpu_runnable_ns += r;
+		}
+		/* Inside a syscall: evidence for a slow syscall event. */
+		if (st->sc_enter_ns) {
+			st->sc_runnable_ns += r;
+			st->sc_blocked_ns += d - r;
 		}
 	}
 	st->oncpu_ns = now;

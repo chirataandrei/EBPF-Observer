@@ -126,6 +126,38 @@ void jw_u64_array(const char *key, const __u64 *v, int n)
 	jw_arr_end();
 }
 
+/*
+ * A user stack: {"build_id","offset"} per frame where the kernel could
+ * read the object's build ID (scripts/symbolize.py turns them into
+ * function names), {"ip"} otherwise.
+ */
+void jw_stack(const char *key, const struct obs_frame *f, int n)
+{
+	char hex[2 * sizeof(f->build_id) + 1], addr[24];
+	size_t b;
+	int i;
+
+	jw_arr_begin(key);
+	for (i = 0; i < n; i++, f++) {
+		if (f->status == OBS_FRAME_EMPTY)
+			continue;
+		jw_obj_begin(NULL);
+		snprintf(addr, sizeof(addr), "0x%llx",
+			 (unsigned long long)f->offset);
+		if (f->status == OBS_FRAME_BUILD_ID) {
+			for (b = 0; b < sizeof(f->build_id); b++)
+				snprintf(hex + 2 * b, 3, "%02x",
+					 f->build_id[b]);
+			jw_str("build_id", hex);
+			jw_str("offset", addr);
+		} else {
+			jw_str("ip", addr);
+		}
+		jw_obj_end();
+	}
+	jw_arr_end();
+}
+
 /* Every line starts the same way: wall-clock seconds, then its kind. */
 void jw_begin_event(const char *event)
 {
@@ -162,6 +194,11 @@ void print_meta(const struct obs_config *cfg, const struct targets *ts)
 		     SYSCALL_HIST_BUCKETS - 1);
 	jw_u64_array("latency_histogram_bounds_us", lat_bounds,
 		     LAT_BUCKETS - 1);
+	jw_u64("per_syscall", cfg->per_syscall);
+	jw_u64("top_slow_syscalls", cfg->top);
+	jw_u64("slow_syscall_threshold_us", cfg->top ? cfg->slow_us : 0);
+	jw_u64("alert_threshold_us", cfg->alert_us);
+	jw_u64("stacks", cfg->stacks);
 	jw_arr_begin("targets");
 	for (i = 0; i < ts->n; i++) {
 		jw_obj_begin(NULL);
@@ -173,8 +210,52 @@ void print_meta(const struct obs_config *cfg, const struct targets *ts)
 	jw_end();
 }
 
-void print_sample(const struct target *t, __u64 elapsed_ns,
-		  const struct proc_stats *s)
+static void print_syscalls(const struct target *t, unsigned int k)
+{
+	const struct sc_row *r;
+	int i;
+
+	jw_arr_begin("syscalls");
+	for (i = 0; i < t->n_sc_rows && i < (int)k; i++) {
+		r = &t->sc_rows[i];
+		jw_obj_begin(NULL);
+		jw_str("name", syscall_name(r->nr));
+		jw_u64("nr", r->nr);
+		jw_u64("count", r->count);
+		jw_u64("errors", r->errors);
+		jw_dbl("total_us", r->total_ns / 1e3, 1);
+		jw_dbl("avg_us", r->total_ns / 1e3 / r->count, 2);
+		jw_dbl("max_us", r->max_ns / 1e3, 1);
+		jw_obj_end();
+	}
+	jw_arr_end();
+}
+
+static void print_slowest(const struct target *t)
+{
+	const struct slow_rec *r;
+	int i;
+
+	jw_arr_begin("slowest_syscalls");
+	for (i = 0; i < t->n_slow; i++) {
+		r = &t->slow[i];
+		jw_obj_begin(NULL);
+		jw_str("name", syscall_name(r->nr));
+		jw_i64("tid", r->tid);
+		jw_i64("ret", r->ret);
+		jw_dbl("duration_us", r->duration_ns / 1e3, 1);
+		jw_dbl("blocked_us", r->blocked_ns / 1e3, 1);
+		jw_dbl("runnable_us", r->runnable_ns / 1e3, 1);
+		jw_u64("switches", r->switches);
+		if (r->nframes >= 0)
+			jw_stack("stack", r->frames, r->nframes);
+		jw_obj_end();
+	}
+	jw_arr_end();
+}
+
+void print_sample(const struct targets *ts, const struct target *t,
+		  __u64 elapsed_ns, const struct proc_stats *s)
 {
 	unsigned long long calls = 0;
 	int b;
@@ -215,6 +296,11 @@ void print_sample(const struct target *t, __u64 elapsed_ns,
 	       3);
 	jw_dbl("off_cpu_runnable_ms", ns_to_ms(s->offcpu_runnable_ns), 3);
 	jw_u64_array("off_cpu_histogram_us", s->offcpu_hist, LAT_BUCKETS);
+
+	if (ts->cfg->per_syscall)
+		print_syscalls(t, ts->cfg->per_syscall);
+	if (ts->cfg->top)
+		print_slowest(t);
 
 	jw_u64("dropped_events", s->dropped_events);
 	jw_end();

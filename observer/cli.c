@@ -27,7 +27,23 @@ static const char usage_text[] =
 	"  -v, --verbose         more diagnostics (-vv adds libbpf debug "
 	"output)\n"
 	"  -q, --quiet           errors only\n"
-	"  -h, --help            show this help\n";
+	"  -h, --help            show this help\n"
+	"\n"
+	"Syscall details:\n"
+	"      --per-syscall K   list the K syscalls with the most total "
+	"time\n"
+	"                        per process and interval (default 8, 0: "
+	"off)\n"
+	"      --top N           list the N slowest syscalls per interval\n"
+	"                        (default 5, 0: off)\n"
+	"      --slow-us US      only syscalls of at least US microseconds "
+	"go\n"
+	"                        into that list (default 1000)\n"
+	"      --alert-us US     latency_alert line and warning for every\n"
+	"                        syscall of at least US microseconds "
+	"(default off)\n"
+	"      --stacks          add the user stack to slow syscalls and "
+	"alerts\n";
 
 void usage(FILE *f, const char *prog)
 {
@@ -66,7 +82,19 @@ static int parse_uint(const char *str, unsigned long min, unsigned long max,
 
 int parse_args(int argc, char **argv, struct obs_config *cfg)
 {
+	enum {
+		OPT_PER_SYSCALL = 256,
+		OPT_TOP,
+		OPT_SLOW_US,
+		OPT_ALERT_US,
+		OPT_STACKS,
+	};
 	static const struct option longopts[] = {
+		{"per-syscall", required_argument, NULL, OPT_PER_SYSCALL},
+		{"top", required_argument, NULL, OPT_TOP},
+		{"slow-us", required_argument, NULL, OPT_SLOW_US},
+		{"alert-us", required_argument, NULL, OPT_ALERT_US},
+		{"stacks", no_argument, NULL, OPT_STACKS},
 		{"interval", required_argument, NULL, 'i'},
 		{"duration", required_argument, NULL, 'd'},
 		{"tree", no_argument, NULL, 't'},
@@ -84,6 +112,9 @@ int parse_args(int argc, char **argv, struct obs_config *cfg)
 	memset(cfg, 0, sizeof(*cfg));
 	cfg->interval_ms = 1000;
 	cfg->log_level = L_INFO;
+	cfg->per_syscall = 8;
+	cfg->top = 5;
+	cfg->slow_us = 1000;
 
 	while ((opt = getopt_long(argc, argv, "+i:d:to:l:vqh", longopts,
 				  NULL)) != -1) {
@@ -119,6 +150,36 @@ int parse_args(int argc, char **argv, struct obs_config *cfg)
 			break;
 		case 'q':
 			cfg->log_level = L_ERR;
+			break;
+		case OPT_PER_SYSCALL:
+			if (parse_uint(optarg, 0, MAX_SYSCALL_NR, &val)) {
+				fprintf(stderr, "invalid --per-syscall: %s\n",
+					optarg);
+				return -1;
+			}
+			cfg->per_syscall = val;
+			break;
+		case OPT_TOP:
+			if (parse_uint(optarg, 0, 100, &val)) {
+				fprintf(stderr, "invalid --top: %s\n", optarg);
+				return -1;
+			}
+			cfg->top = val;
+			break;
+		case OPT_SLOW_US:
+		case OPT_ALERT_US:
+			if (parse_uint(optarg, 1, 3600UL * 1000000, &val)) {
+				fprintf(stderr, "invalid threshold: %s\n",
+					optarg);
+				return -1;
+			}
+			if (opt == OPT_SLOW_US)
+				cfg->slow_us = val;
+			else
+				cfg->alert_us = val;
+			break;
+		case OPT_STACKS:
+			cfg->stacks = true;
 			break;
 		case 'h':
 			usage(stdout, argv[0]);

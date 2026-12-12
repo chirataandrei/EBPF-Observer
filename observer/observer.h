@@ -21,6 +21,14 @@
 #define LAT_BUCKETS 8
 
 /*
+ * Per-syscall statistics are kept for syscall numbers below this; larger
+ * numbers (none on x86_64 or arm64 today) share the last entry.
+ */
+#define MAX_SYSCALL_NR 512
+/* Entries of the per-syscall table: (process, syscall) pairs. */
+#define MAX_SC_ENTRIES 8192
+
+/*
  * Cumulative per-process counters. The kernel only ever adds to them;
  * user space turns them into per-interval values by subtracting the
  * previous sample. Every field is a __u64 counter, so user space can add
@@ -99,6 +107,14 @@ struct thread_state {
 	__u32 sc_nr;
 	__u32 _pad;
 	/*
+	 * What happened to the syscall in progress (reset at entry): time
+	 * blocked and time runnable while it was off the CPU, and how many
+	 * times it was switched out.
+	 */
+	__u64 sc_blocked_ns;
+	__u64 sc_runnable_ns;
+	__u64 sc_switches;
+	/*
 	 * Scheduler state, as timestamps; 0 means "not in that state" (or
 	 * not known yet). Exactly one of oncpu_ns and offcpu_ns is set once
 	 * the thread has been seen switching.
@@ -111,6 +127,25 @@ struct thread_state {
 	__u64 runnable_ns;
 };
 
+/*
+ * Per-syscall table (sc_stats map): key and per-CPU value. count, errors
+ * and total_ns are cumulative. The maximum is per sampling interval: the
+ * interval number (sc_epoch) selects one of two slots, so user space can
+ * read the finished interval's maximum while the next one is recorded.
+ */
+struct sc_key {
+	__u32 slot;
+	__u32 nr;
+};
+
+struct sc_stat {
+	__u64 count;
+	__u64 errors;
+	__u64 total_ns;
+	__u64 max_ns[2];
+	__u64 max_epoch[2];
+};
+
 /* Ring buffer size; a power of two multiple of the page size. */
 #define RINGBUF_BYTES (1 << 20)
 
@@ -120,6 +155,7 @@ enum event_type {
 	EV_PROCESS_START,
 	EV_PROCESS_EXIT,
 	EV_PROCESS_EXEC,
+	EV_SLOW_SYSCALL,
 };
 
 /* One record in the events ring buffer. */
@@ -150,7 +186,41 @@ struct event {
 			__u32 parent_ns_tgid;
 			__u32 slot;
 		} fork;
+		/* EV_SLOW_SYSCALL (the largest member) */
+		struct {
+			__u32 nr;
+			__u32 switches;
+			__s64 ret;
+			__u64 duration_ns;
+			/* Off the CPU during the syscall: blocked / runnable. */
+			__u64 blocked_ns;
+			__u64 runnable_ns;
+		} slow;
 	};
+};
+
+/* User stack frames recorded with a slow syscall (--stacks). */
+#define MAX_STACK_DEPTH 16
+
+/* Same layout as the kernel's struct bpf_stack_build_id. */
+struct obs_frame {
+	/* OBS_FRAME_* */
+	__s32 status;
+	unsigned char build_id[20];
+	/* File offset in the object with build_id, or the raw address. */
+	__u64 offset;
+};
+
+#define OBS_FRAME_EMPTY 0
+#define OBS_FRAME_BUILD_ID 1
+#define OBS_FRAME_IP 2
+
+/* EV_SLOW_SYSCALL record when stacks are requested. */
+struct stack_event {
+	struct event ev;
+	/* Bytes bpf_get_stack() wrote, or a negative error. */
+	__s64 stack_bytes;
+	struct obs_frame frames[MAX_STACK_DEPTH];
 };
 
 /* task_rec.flags: scheduler state when the task was scanned */

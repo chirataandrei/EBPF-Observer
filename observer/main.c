@@ -29,20 +29,22 @@ __u64 now_ns(void)
 	return (__u64)ts.tv_sec * 1000000000ULL + ts.tv_nsec;
 }
 
-/* Collect the spawned command, so it does not stay a zombie. */
-static void reap(pid_t child)
+/*
+ * Collect the spawned command, so it does not stay a zombie; with block,
+ * wait for it to exit. Returns true once it has been collected.
+ */
+static bool reap(pid_t child, bool block)
 {
 	int status;
 
-	if (waitpid(child, &status, stopping ? WNOHANG : 0) <= 0) {
-		pr_info("PID %d is still running", child);
-		return;
-	}
+	if (waitpid(child, &status, block ? 0 : WNOHANG) <= 0)
+		return false;
 	if (WIFEXITED(status))
 		pr_info("PID %d exited with status %d", child,
 			WEXITSTATUS(status));
 	else if (WIFSIGNALED(status))
 		pr_info("PID %d killed by signal %d", child, WTERMSIG(status));
+	return true;
 }
 
 static void install_signals(void)
@@ -81,7 +83,7 @@ static void check_alive(struct targets *ts)
  * then dropped.
  */
 static int sample(struct targets *ts, struct proc_stats *percpu, int ncpus,
-		  __u64 elapsed_ns)
+		  __u64 elapsed_ns, __u64 *dropped)
 {
 	static struct proc_stats cur[MAX_TARGETS];
 	struct proc_stats delta;
@@ -100,7 +102,14 @@ static int sample(struct targets *ts, struct proc_stats *percpu, int ncpus,
 	}
 	/* After the counters, so nothing is counted twice. */
 	targets_add_inflight(ts, cur);
+	err = syscalls_sample(ts);
+	if (err) {
+		pr_err("failed to read the per-syscall table: %s",
+		       strerror(-err));
+		return err;
+	}
 
+	*dropped = 0;
 	for (i = 0; i < ts->n; i++) {
 		struct target *t = &ts->list[i];
 
@@ -121,12 +130,46 @@ static int sample(struct targets *ts, struct proc_stats *percpu, int ncpus,
 				d[w] = 0;
 			}
 		}
-		print_sample(t, elapsed_ns, &delta);
+		print_sample(ts, t, elapsed_ns, &delta);
+		*dropped += delta.dropped_events;
+		t->n_slow = 0;
 	}
 	for (i = ts->n - 1; i >= 0; i--)
 		if (ts->list[i].exited)
 			target_remove(ts, &ts->list[i]);
 	return 0;
+}
+
+/* Threshold for slow syscall events: the lower of the two that are set. */
+static __u64 event_threshold(const struct obs_config *cfg)
+{
+	__u64 slow = cfg->top ? cfg->slow_us * 1000ULL : 0;
+	__u64 alert = cfg->alert_us * 1000ULL;
+
+	if (!slow || (alert && alert < slow))
+		return alert;
+	return slow;
+}
+
+/*
+ * Events were lost: the ring buffer cannot keep up with slow syscall
+ * events at this threshold. Double it, except past the alert threshold:
+ * alerts are explicitly asked for, and the losses are reported anyway.
+ */
+static void raise_threshold(struct targets *ts, struct observer_bpf *skel)
+{
+	__u64 alert = ts->cfg->alert_us * 1000ULL;
+	__u64 cur = skel->bss->event_ns, next = cur * 2;
+
+	if (!cur || (alert && cur >= alert))
+		return;
+	if (alert && next > alert)
+		next = alert;
+	skel->bss->event_ns = next;
+	if (ts->slow_ns)
+		ts->slow_ns = next;
+	pr_warn("events lost: slow syscall threshold raised to %llu us",
+		(unsigned long long)next / 1000);
 }
 
 int main(int argc, char **argv)
@@ -137,9 +180,10 @@ int main(int argc, char **argv)
 	struct ring_buffer *rb = NULL;
 	static struct targets ts;
 	struct obs_config cfg;
-	__u64 interval_ns, next, last, now, end = 0;
+	__u64 interval_ns, next, last, now, end = 0, dropped;
 	FILE *out = stdout;
 	struct stat st;
+	struct target *t;
 	pid_t child = 0;
 	int timeout_ms;
 	int ret = 1;
@@ -190,6 +234,8 @@ int main(int argc, char **argv)
 		goto out;
 	}
 	skel->rodata->pidns_ino = st.st_ino;
+	skel->rodata->per_syscall = cfg.per_syscall > 0;
+	skel->rodata->want_stacks = cfg.stacks;
 	/* The task iterator runs on demand, not as an attached probe. */
 	bpf_program__set_autoattach(skel->progs.dump_tasks, false);
 
@@ -205,6 +251,10 @@ int main(int argc, char **argv)
 	/* After attach, so nothing that starts in between is missed. */
 	if (targets_init(&ts, skel, cfg.pids, cfg.npids, cfg.tree))
 		goto out;
+	ts.cfg = &cfg;
+	ts.ncpus = ncpus;
+	ts.slow_ns = cfg.top ? cfg.slow_us * 1000ULL : 0;
+	skel->bss->event_ns = event_threshold(&cfg);
 	if (cfg.cmd) {
 		child = target_spawn(&ts, cfg.cmd, cfg.tree, out == stdout);
 		if (child < 0)
@@ -249,8 +299,21 @@ int main(int argc, char **argv)
 		next += interval_ns;
 		/* Events that happened before the sample come before it. */
 		ring_buffer__consume(rb);
-		if (sample(&ts, percpu, ncpus, now - last))
+		/*
+		 * Our own child stays a zombie until we collect it, and a
+		 * zombie still answers kill(pid, 0): if its process_exit
+		 * event was lost, only this notices that it is gone.
+		 */
+		if (child > 0 && reap(child, false)) {
+			t = target_find_pid(&ts, child);
+			if (t)
+				t->exited = true;
+			child = 0;
+		}
+		if (sample(&ts, percpu, ncpus, now - last, &dropped))
 			goto out;
+		if (dropped)
+			raise_threshold(&ts, skel);
 		last = now;
 
 		if (!ts.n) {
@@ -268,8 +331,8 @@ out:
 	free(percpu);
 	if (out && out != stdout)
 		fclose(out);
-	if (child > 0)
-		reap(child);
+	if (child > 0 && !reap(child, !stopping))
+		pr_info("PID %d is still running", child);
 	pr_debug("observer exiting with status %d", ret);
 	log_close();
 	return ret;

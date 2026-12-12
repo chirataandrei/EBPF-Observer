@@ -29,6 +29,18 @@ __u32 next_slot;
 __u32 spawn_parent;
 __u32 spawn_flags;
 
+/* Keep the per-syscall table (--per-syscall); set before load. */
+const volatile bool per_syscall;
+/* Record the user stack of slow syscalls (--stacks); set before load. */
+const volatile bool want_stacks;
+/*
+ * Syscalls at least this long are sent to user space as events (0: none).
+ * User space raises it if the ring buffer overflows.
+ */
+__u64 event_ns;
+/* Sampling interval number, advanced by user space at every sample. */
+__u64 sc_epoch;
+
 /* Observed processes: global tgid -> slot and namespace PID. */
 struct {
 	__uint(type, BPF_MAP_TYPE_HASH);
@@ -52,6 +64,14 @@ struct {
 	__type(key, __u32);
 	__type(value, struct proc_stats);
 } stats SEC(".maps");
+
+/* Per-syscall counters: (slot, syscall number) -> struct sc_stat. */
+struct {
+	__uint(type, BPF_MAP_TYPE_PERCPU_HASH);
+	__uint(max_entries, MAX_SC_ENTRIES);
+	__type(key, struct sc_key);
+	__type(value, struct sc_stat);
+} sc_stats SEC(".maps");
 
 /* Individual events for user space (thread lifecycle, ...). */
 struct {
@@ -142,6 +162,47 @@ get_thread(__u32 tid, __u32 tgid, const struct target_info *t)
 	return bpf_map_lookup_elem(&threads, &tid);
 }
 
+#include "sched.bpf.h"
+
+/*
+ * Reserve an event about task and fill in the common header. On a full
+ * ring buffer the loss is counted in the process's stats, so it shows up
+ * in the JSON instead of going unnoticed.
+ */
+static __always_inline struct event *
+new_event_size(__u32 type, struct task_struct *task, __u32 slot, __u64 size)
+{
+	struct proc_stats *s;
+	struct event *e;
+
+	e = bpf_ringbuf_reserve(&events, size, 0);
+	if (!e) {
+		s = slot_stats(slot);
+		if (s)
+			s->dropped_events++;
+		return NULL;
+	}
+
+	e->ts_ns = bpf_ktime_get_ns();
+	e->type = type;
+	e->cpu = bpf_get_smp_processor_id();
+	e->tgid = BPF_CORE_READ(task, tgid);
+	e->tid = BPF_CORE_READ(task, pid);
+	e->ns_tid = ns_pid_of(BPF_CORE_READ(task, thread_pid));
+	e->ns_tgid = ns_pid_of(BPF_CORE_READ(task, group_leader, thread_pid));
+	BPF_CORE_READ_STR_INTO(&e->comm, task, comm);
+	__builtin_memset(&e->slow, 0, sizeof(e->slow));
+	return e;
+}
+
+static __always_inline struct event *
+new_event(__u32 type, struct task_struct *task, __u32 slot)
+{
+	return new_event_size(type, task, slot, sizeof(struct event));
+}
+
+#include "syscall.bpf.h"
+
 SEC("tracepoint/raw_syscalls/sys_enter")
 int on_sys_enter(struct trace_event_raw_sys_enter *ctx)
 {
@@ -163,6 +224,9 @@ int on_sys_enter(struct trace_event_raw_sys_enter *ctx)
 		return 0;
 	}
 	st->sc_nr = ctx->id;
+	st->sc_blocked_ns = 0;
+	st->sc_runnable_ns = 0;
+	st->sc_switches = 0;
 	st->sc_enter_ns = bpf_ktime_get_ns();
 	return 0;
 }
@@ -175,7 +239,7 @@ int on_sys_exit(struct trace_event_raw_sys_exit *ctx)
 	struct thread_state *st;
 	struct target_info *t;
 	struct proc_stats *s;
-	__u64 now;
+	__u64 now, dur;
 
 	t = lookup_target(pid_tgid >> 32);
 	if (!t)
@@ -193,45 +257,16 @@ int on_sys_exit(struct trace_event_raw_sys_exit *ctx)
 		return 0;
 	}
 
-	s->syscall_hist[duration_bucket(now - st->sc_enter_ns)]++;
-	st->sc_enter_ns = 0;
-
+	dur = now - st->sc_enter_ns;
+	s->syscall_hist[duration_bucket(dur)]++;
 	if (ctx->ret < 0)
 		s->syscall_errors++;
+	if (per_syscall)
+		count_syscall(s, t->slot, st->sc_nr, dur, ctx->ret < 0);
+	if (event_ns && dur >= event_ns)
+		slow_syscall(ctx, st, t->slot, dur, ctx->ret);
+	st->sc_enter_ns = 0;
 	return 0;
-}
-
-#include "sched.bpf.h"
-
-/*
- * Reserve an event about task and fill in the common header. On a full
- * ring buffer the loss is counted in the process's stats, so it shows up
- * in the JSON instead of going unnoticed.
- */
-static __always_inline struct event *
-new_event(__u32 type, struct task_struct *task, __u32 slot)
-{
-	struct proc_stats *s;
-	struct event *e;
-
-	e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
-	if (!e) {
-		s = slot_stats(slot);
-		if (s)
-			s->dropped_events++;
-		return NULL;
-	}
-
-	e->ts_ns = bpf_ktime_get_ns();
-	e->type = type;
-	e->cpu = bpf_get_smp_processor_id();
-	e->tgid = BPF_CORE_READ(task, tgid);
-	e->tid = BPF_CORE_READ(task, pid);
-	e->ns_tid = ns_pid_of(BPF_CORE_READ(task, thread_pid));
-	e->ns_tgid = ns_pid_of(BPF_CORE_READ(task, group_leader, thread_pid));
-	BPF_CORE_READ_STR_INTO(&e->comm, task, comm);
-	__builtin_memset(&e->exit, 0, sizeof(e->exit));
-	return e;
 }
 
 /*
