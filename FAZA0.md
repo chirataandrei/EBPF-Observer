@@ -303,6 +303,6 @@ Adunarea pe CPU-uri și diferența pe interval nu trebuie atinse. Structurile ma
 
 Testele de mai sus au rulat într-un container Docker x86_64 pe un Mac Apple Silicon (CPU raportat „VirtualApple”, kernel `7.0.14-linuxkit`), ca root, într-un namespace de PID propriu. Consecințe:
 
-- **`strace` nu vede niciun syscall** aici (pierde firul la trecerea între modurile x32 și 64 de biți ale emulării), iar **`perf`** din container nu se potrivește cu kernelul linuxkit. Comparația cu aceste unelte (pasul 3.2 din plan) trebuie făcută pe VM-ul de curs. Până atunci, validarea s-a făcut pe cazuri cu rezultat cunoscut (`dd`, `testloads/threads`).
+- **`strace` nu vede niciun syscall** aici: kernelul e arm64, iar binarele x86_64 rulează traduse de Rosetta (aflat în Faza 2, vezi [FAZA2.md](FAZA2.md#mediul-de-test-kernel-arm64-userland-x86_64)), iar **`perf`** din container nu se potrivește cu kernelul linuxkit. Comparația cu aceste unelte (pasul 3.2 din plan) trebuie făcută pe VM-ul de curs. Până atunci, validarea s-a făcut pe cazuri cu rezultat cunoscut (`dd`, `testloads/threads`).
 - **`process_exec` apare de două ori la fiecare `exec`**: tracepoint-ul chiar se declanșează de două ori, cel mai probabil din cauza traducerii x86 pe ARM. Observer-ul raportează ce vede kernelul; pe o mașină nativă trebuie să apară o singură dată.
 - Fișierele din `results/` generate în acest mediu folosesc încă schema 1 (au fost rulate înainte de Faza 0). Se regenerează cu `scripts/run-all.sh` (pasul 6.1 din plan).
