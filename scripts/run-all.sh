@@ -1,7 +1,7 @@
 #!/bin/bash
 # Run every workload/IPC/role combination through run.sh.
 # Usage: scripts/run-all.sh [workload...]
-#   no arguments: market-data-long cpu-intensive io-intensive
+#   no arguments: market-data market-data-long cpu-intensive io-intensive
 # Output: results/<workload>-<ipc>-<role>.json (see run.sh)
 
 set -uo pipefail
@@ -10,7 +10,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 
 workloads=("$@")
-[ ${#workloads[@]} -gt 0 ] || workloads=(market-data-long cpu-intensive io-intensive)
+[ ${#workloads[@]} -gt 0 ] || workloads=(market-data market-data-long cpu-intensive io-intensive)
 
 failed=()
 for w in "${workloads[@]}"; do

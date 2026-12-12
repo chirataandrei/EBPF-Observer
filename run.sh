@@ -15,7 +15,11 @@
 #               adds --app for the producer and the consumer binary
 #             WORKLOAD_BIN: directory of the workload binaries, if not the
 #               ones Bazel built (bazel-bin/<workload>)
+#             RESULTS_DIR: directory of the output file instead of results/
 # Output:     results/<workload>-<ipc>-<role>.json (one JSON object per line)
+#
+# An observed process starts stopped and goes on once the observer is
+# attached, so the file covers it from its first instruction to its exit.
 
 set -euo pipefail
 
@@ -73,27 +77,80 @@ app_args=()
 if [ "$workload" = scenarios ] && [ "${SC_APP:-0}" = 1 ]; then
 	app_args=(--app "$wbin/$prefix-$ipc-producer" --app "$wbin/$prefix-$ipc-consumer")
 fi
-out=$root/results/${RUN_NAME:-$workload-$ipc-$role}.json
-mkdir -p "$root/results"
+results=${RESULTS_DIR:-$root/results}
+out=$results/${RUN_NAME:-$workload-$ipc-$role}.json
+mkdir -p "$results"
 
 pids=()
 cleanup() {
 	kill "${pids[@]}" 2>/dev/null || true
+	# A consumer that is still stopped only sees the signal once it runs.
+	kill -CONT "${pids[@]}" 2>/dev/null || true
 	wait 2>/dev/null || true
 }
 trap cleanup EXIT
 
+# shellcheck disable=SC2086 # OBSERVER_ARGS is a list of options
+start_observer() {
+	$sudo "$bin/observer/observer" ${OBSERVER_ARGS:-} "${app_args[@]}" "$@" >"$out" &
+	pids+=("$!")
+	# Its first line (meta) is written once it is attached.
+	for _ in $(seq 250); do
+		[ -s "$out" ] && break
+		sleep 0.02
+	done
+}
+
+# Start "$@" stopped, before its exec: it goes on at SIGCONT, once the
+# observer is attached, and is then observed from its first instruction.
+# A short workload would otherwise be over before the observer is attached
+# (market-data takes a few ms).
+start_stopped() {
+	(
+		kill -STOP "$BASHPID"
+		exec "$@"
+	) >/dev/null &
+}
+
+wait_stopped() {
+	local pid state
+
+	for pid in "$@"; do
+		for _ in $(seq 100); do
+			# the state letter follows the name in /proc/PID/stat
+			state=$(sed 's/.*) \(.\).*/\1/' "/proc/$pid/stat" 2>/dev/null)
+			[ "$state" = T ] && break
+			sleep 0.02
+		done
+	done
+}
+
 # Workloads open their input files relative to the variant directory.
 cd "$root/$workload/$dir"
 
-"$wbin/$prefix-$ipc-producer" >/dev/null &
+# Only the processes that are observed start stopped.
+if [ "$role" = consumer ]; then
+	"$wbin/$prefix-$ipc-producer" >/dev/null &
+else
+	start_stopped "$wbin/$prefix-$ipc-producer"
+fi
 producer=$!
 pids+=("$producer")
-sleep 0.5
+
+if [ "$role" = producer ]; then
+	wait_stopped "$producer"
+	start_observer "$producer"
+	kill -CONT "$producer"
+fi
+[ "$role" = both ] || sleep 0.5
 
 consumers=()
 for ((i = 0; i < nconsumers; i++)); do
-	"$wbin/$prefix-$ipc-consumer" >/dev/null &
+	if [ "$role" = producer ]; then
+		"$wbin/$prefix-$ipc-consumer" >/dev/null &
+	else
+		start_stopped "$wbin/$prefix-$ipc-consumer"
+	fi
 	consumers+=("$!")
 	if [ -n "${CONSUMER_CGROUP:-}" ]; then
 		echo "$!" | $sudo tee "$CONSUMER_CGROUP/cgroup.procs" >/dev/null
@@ -102,16 +159,21 @@ done
 pids+=("${consumers[@]}")
 
 case $role in
-consumer) targets=("${consumers[@]}") ;;
-producer) targets=("$producer") ;;
-both) targets=("$producer" "${consumers[@]}") ;;
+consumer)
+	wait_stopped "${consumers[@]}"
+	start_observer "${consumers[@]}"
+	;;
+both)
+	wait_stopped "$producer" "${consumers[@]}"
+	start_observer "$producer" "${consumers[@]}"
+	# The producer has to be ready before a consumer looks for it.
+	kill -CONT "$producer"
+	sleep 0.5
+	;;
 esac
+[ "$role" = producer ] || kill -CONT "${consumers[@]}"
 
 # The observer stops by itself once every target has exited.
-# shellcheck disable=SC2086 # OBSERVER_ARGS is a list of options
-$sudo "$bin/observer/observer" ${OBSERVER_ARGS:-} "${app_args[@]}" "${targets[@]}" >"$out" &
-pids+=("$!")
-
 wait "${consumers[@]}" "$producer" || true
 # Let the observer emit the last interval.
 sleep 1.5
