@@ -7,8 +7,8 @@ program prints what the kernel recorded for its threads (/proc/thread-self
 schedstat and sched, read by the test program, never by the observer).
 This script sums the observer's samples, compares the two and also checks
 the expected shape of each test (cpu_percent, runnable delay, ...).
-The runnable delay may be above the kernel's run_delay by a small gap per
-wakeup (see WAKE_GAP_MS).
+CPU time and runnable delay may differ from the kernel's by a small gap
+per wakeup or preemption (see WAKE_GAP_MS).
 
 Usage: scripts/validate-sched.py [SECONDS]   (run as root, after bazel build)
 Prints a Markdown table; exits with 1 if any check fails.
@@ -33,12 +33,17 @@ COMPARE = [
     ("runnable_delay_ms", "run_delay_ms", 2.0, 0.05),
 ]
 
-# The kernel adds nothing to run_delay for a wakeup that makes the CPU
-# reschedule at once (an idle CPU, or a preempted task): the clock update
-# in schedule() is skipped right after the one made by the wakeup. The
-# observer times the real gap from sched_wakeup to the switch in, a few
-# microseconds each time, so it may be above the kernel by up to this much
-# per voluntary switch.
+# A wakeup that makes the CPU reschedule at once (an idle CPU, or a task
+# that gets preempted) updates the run queue clock, and schedule() then
+# skips its own update. The kernel's accounting therefore switches tasks
+# at the time of the wakeup, the observer at the real switch, a few
+# microseconds to tens of microseconds later (more in a virtual machine):
+# - a woken task: the kernel books that gap as CPU time, not as run_delay;
+#   the observer may be below the kernel's CPU time and above its
+#   run_delay by up to this much per voluntary switch;
+# - a preempted task: the kernel stops its CPU time and starts its
+#   run_delay early; the observer may be above the kernel's CPU time and
+#   below its run_delay by up to this much per involuntary switch.
 WAKE_GAP_MS = 0.1
 
 
@@ -98,10 +103,14 @@ def main():
             o, k = total[okey], self[skey]
             tol = abs_tol + rel_tol * abs(k)
             ref = f"{k:.3f}"
+            woken = WAKE_GAP_MS * self["voluntary"]
+            preempted = WAKE_GAP_MS * self["involuntary"]
             if okey == "runnable_delay_ms":
-                gap = WAKE_GAP_MS * self["voluntary"]
-                ok = -tol <= o - k <= tol + gap
-                ref += f" (+0..{gap:.1f} wakeup gap)"
+                ok = -tol - preempted <= o - k <= tol + woken
+                ref += f" (-{preempted:.1f}..+{woken:.1f} wakeup gap)"
+            elif okey == "cpu_time_ms":
+                ok = -tol - woken <= o - k <= tol + preempted
+                ref += f" (-{woken:.1f}..+{preempted:.1f} wakeup gap)"
             else:
                 ok = abs(o - k) <= tol
             failed += not ok
