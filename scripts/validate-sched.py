@@ -7,6 +7,8 @@ program prints what the kernel recorded for its threads (/proc/thread-self
 schedstat and sched, read by the test program, never by the observer).
 This script sums the observer's samples, compares the two and also checks
 the expected shape of each test (cpu_percent, runnable delay, ...).
+The runnable delay may be above the kernel's run_delay by a small gap per
+wakeup (see WAKE_GAP_MS).
 
 Usage: scripts/validate-sched.py [SECONDS]   (run as root, after bazel build)
 Prints a Markdown table; exits with 1 if any check fails.
@@ -30,6 +32,14 @@ COMPARE = [
     ("cpu_migrations", "migrations", 3, 0.05),
     ("runnable_delay_ms", "run_delay_ms", 2.0, 0.05),
 ]
+
+# The kernel adds nothing to run_delay for a wakeup that makes the CPU
+# reschedule at once (an idle CPU, or a preempted task): the clock update
+# in schedule() is skipped right after the one made by the wakeup. The
+# observer times the real gap from sched_wakeup to the switch in, a few
+# microseconds each time, so it may be above the kernel by up to this much
+# per voluntary switch.
+WAKE_GAP_MS = 0.1
 
 
 def run(cmd, seconds):
@@ -86,9 +96,16 @@ def main():
         total, self, middle = run(cmd, seconds)
         for okey, skey, abs_tol, rel_tol in COMPARE:
             o, k = total[okey], self[skey]
-            ok = abs(o - k) <= abs_tol + rel_tol * abs(k)
+            tol = abs_tol + rel_tol * abs(k)
+            ref = f"{k:.3f}"
+            if okey == "runnable_delay_ms":
+                gap = WAKE_GAP_MS * self["voluntary"]
+                ok = -tol <= o - k <= tol + gap
+                ref += f" (+0..{gap:.1f} wakeup gap)"
+            else:
+                ok = abs(o - k) <= tol
             failed += not ok
-            print(f"| {name} | {okey} | {o:.3f} | {k:.3f} | "
+            print(f"| {name} | {okey} | {o:.3f} | {ref} | "
                   f"{'yes' if ok else 'NO'} |")
         for key, (lo, hi) in shape.items():
             v = avg(middle, key)

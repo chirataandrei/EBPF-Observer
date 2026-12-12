@@ -263,6 +263,7 @@ Observații:
 ## Limite cunoscute
 
 - **Primul interval după atașare** pornește de la starea dată de iterator. Un thread care iese de pe CPU chiar între iterare și crearea intrării lui pierde o felie de câteva microsecunde.
+- **`runnable_delay_ms` poate ieși peste `run_delay` al kernelului cu câțiva µs la fiecare trezire:** kernelul nu numără așteptarea când trezirea face CPU-ul să replanifice imediat. Constatat și explicat în Faza 6 ([FAZA6.md](FAZA6.md)); `scripts/validate-sched.py` acceptă de atunci această diferență.
 - **`runnable_delay_ms` și `off_cpu_runnable_ms` nu sunt identice.** Prima include și prima așteptare a unui thread nou (după `sched_wakeup_new`), care nu e precedată de o perioadă off-CPU.
 - **Corecția pentru intervalele în curs citește o intrare `thread_state` fără blocare.** Dacă intrarea e actualizată chiar atunci, un interval poate primi o estimare puțin prea mare. Următorul raportează 0 până când contorul din kernel ajunge din urmă, fără numărare dublă.
 - **Histogramele conțin doar perioadele încheiate.** Un somn de 5 s apare în `off_cpu_time_ms` pe fiecare eșantion, dar în `off_cpu_histogram_us` o singură dată, la final.
