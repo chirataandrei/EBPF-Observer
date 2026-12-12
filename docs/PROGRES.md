@@ -8,8 +8,7 @@ Punct de pornire pentru o sesiune nouă. Spune ce e gata, cum se lucrează în p
 |---|---|
 | [README.md](../README.md) | enunțul temei: TODO 1–6, lista de bonus, punctaj |
 | [observer/README.md](../observer/README.md) | definițiile metricilor de bonus și numele cheilor JSON |
-| [REPORT.md](../REPORT.md) | **raportul final**: analiza cerută de enunț și câte o secțiune pe funcționalitate de bonus |
-| [REPORT.pdf](../REPORT.pdf) | același raport, ca PDF cu imaginile incluse; se reface cu `scripts/report-pdf.sh` (cere `pandoc` și `weasyprint`) după orice schimbare în `REPORT.md` sau `plots/` |
+| [REPORT.pdf](../REPORT.pdf) | **raportul final**: analiza cerută de enunț, câte o secțiune pe funcționalitate de bonus și cum am lucrat. Sursa Markdown și scriptul care a generat PDF-ul (`REPORT.md`, `scripts/report-pdf.sh`) sunt în istoricul git, la commit-ul `moved the phase documents to docs/` |
 | [TODO1-6.md](TODO1-6.md), [ARHITECTURA.md](ARHITECTURA.md) | partea obligatorie; arhitectura de după TODO 1–6 și, în secțiunea 7, cea a observer-ului final |
 | [PLAN.md](PLAN.md) | planul complet al bonusului: fazele P, 0–6, pașii, prioritățile, riscurile |
 | [FAZA0.md](FAZA0.md) | fundația: module, opțiuni, logging, mai multe procese, `threads`, ring buffer, `--tree`, modul spawn |
@@ -19,7 +18,6 @@ Punct de pornire pentru o sesiune nouă. Spune ce e gata, cum se lucrează în p
 | [FAZA4.md](FAZA4.md) | page faults, RSS, bytes și operații de I/O, I/O pe descriptor, latența block I/O și validarea lor |
 | [FAZA5.md](FAZA5.md) | scenariile (`scripts/scenario.sh`), workload-ul `scenarios/`, metricile de aplicație (`--app`) și corelarea lor cu kernelul |
 | [FAZA6.md](FAZA6.md) | închiderea: pornirea oprită din `run.sh`, rezultatele finale, verificările, `scripts/validate.sh`, ce rămâne pentru VM |
-| [CLAUDE.md](../CLAUDE.md) | reguli, comenzi și arhitectura pe scurt (în engleză) |
 
 ## Stadiu
 
@@ -126,7 +124,7 @@ Workload-ul `scenarios/` (binare `sc-unix-*`, `sc-shm-*`) e o copie configurabil
 - **Pasul 6.3 (VM-ul de curs) nu e făcut.** Tot ce e în `results/`, `plots/` și `REPORT.md` e măsurat în containerul de aici.
 - **Coloanele `strace` și `perf` ale comparației sunt goale** (uneltele nu merg aici); parserii lor sunt verificați doar pe ieșiri de probă.
 - **Uprobes (`--app`) și stivele (`--stacks`) sunt verificate doar pe binare arm64 native** din `/var/tmp/sc-native`, care nu supraviețuiește refacerii containerului (comanda de compilare e în [FAZA5.md](FAZA5.md)). `results/scenario-cpu-spike-*` și `scenario-disk-spike-*` sunt făcute cu ele.
-- **`results/disk/` e făcut de mână** (consumer-ul `io-intensive` pornit din `/var/tmp`, comanda e în [REPORT.md](../REPORT.md), secțiunea 11), pentru că `run.sh` rulează din directorul workload-ului, care aici nu trece prin stratul de block.
+- **`results/disk/` e făcut de mână** (consumer-ul `io-intensive` pornit din `/var/tmp`, comanda e în [REPORT.pdf](../REPORT.pdf), secțiunea 11), pentru că `run.sh` rulează din directorul workload-ului, care aici nu trece prin stratul de block.
 - **Fiecare combinație din `results/` e rulată o singură dată;** overhead-ul are 5 rulări pe nivel.
 - **Rulările `market-data-long` din `results/` au 3 000 001 mesaje:** generatorul scria o linie goală în plus, corectată după aceea ([FAZA6.md](FAZA6.md), „Corecturi după o verificare independentă”). O rulare nouă are 3 000 000; raportul explică diferența.
 - **Pe mașina unui coleg (VM emulat) au picat 5 verificări de scheduler și 3 de aplicație;** aici trec toate. Nu am schimbat toleranțe; de urmărit pe VM-ul cursului.
@@ -139,7 +137,7 @@ Workload-ul `scenarios/` (binare `sc-unix-*`, `sc-shm-*`) e o copie configurabil
 Doar **pasul 6.3: rularea pe VM-ul de curs** (Ubuntu 26.04). De făcut acolo:
 
 1. `sudo apt install -y build-essential clang llvm libbpf-dev bpftool python3-matplotlib bpftrace stress-ng clang-format`, apoi `scripts/validate.sh`. Scriptul face build-ul, verifică formatul, rulează cele trei `validate-*.py` (cu binarele Bazel, care acolo sunt native, deci și `--app`) și câte o rulare observată din fiecare workload, fără să atingă `results/`.
-2. Dacă se vrea ca cifrele din raport să fie cele de pe VM: comenzile din [REPORT.md](../REPORT.md), secțiunea 11 (`scripts/run-all.sh`, cele două rulări `both`, scenariile fără `WORKLOAD_BIN`, `scripts/overhead.py`, `scripts/summarize.py`, `scripts/plot.py`), apoi actualizarea cifrelor din raport. Pe un disc obișnuit, `results/disk/` nu mai e necesar.
+2. Dacă se vrea ca cifrele din raport să fie cele de pe VM: comenzile din [REPORT.pdf](../REPORT.pdf), secțiunea 11 (`scripts/run-all.sh`, cele două rulări `both`, scenariile fără `WORKLOAD_BIN`, `scripts/overhead.py`, `scripts/summarize.py`, `scripts/plot.py`), apoi actualizarea cifrelor din raport. Pe un disc obișnuit, `results/disk/` nu mai e necesar.
 3. `sudo scripts/compare-tools.py market-data-long unix` pentru coloanele `strace` și `perf` din secțiunea 8.2 a raportului.
 4. `scripts/scenario.sh slow-consumer` (cgroup-ul rădăcină real, nu cel al unui container).
 5. De verificat cu ochiul: `process_exec` apare o singură dată pe exec, stivele au mai multe cadre pe binarele Bazel, `io-intensive` are `block_io_requests` ≈ 10 000.

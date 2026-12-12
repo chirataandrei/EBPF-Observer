@@ -8,8 +8,8 @@ Puncte din enunț acoperite:
 
 | Punct | Unde |
 |---|---|
-| analiza obligatorie: cele trei întrebări din [README.md](../README.md) | [REPORT.md](../REPORT.md), secțiunea 3 |
-| raportul pe funcționalități de bonus: ce face, cum a fost măsurată, exemplu, ce arată | [REPORT.md](../REPORT.md), secțiunile 4–9 |
+| analiza obligatorie: cele trei întrebări din [README.md](../README.md) | [REPORT.pdf](../REPORT.pdf), secțiunea 3 |
+| raportul pe funcționalități de bonus: ce face, cum a fost măsurată, exemplu, ce arată | [REPORT.pdf](../REPORT.pdf), secțiunile 4–9 |
 | fișierele `results/*.json` ca livrabile | `results/`, refăcute cu schema finală |
 
 ## Pași și commit-uri
@@ -41,7 +41,7 @@ scripts/plot.py results
 RESULTS_DIR=/tmp/proba ./run.sh market-data unix consumer    # rezultatul în alt director
 ```
 
-Lista completă de comenzi cu care au fost făcute rezultatele e în [REPORT.md](../REPORT.md), secțiunea 11.
+Lista completă de comenzi cu care au fost făcute rezultatele e în [REPORT.pdf](../REPORT.pdf), secțiunea 11.
 
 ## Cum funcționează
 
@@ -171,7 +171,7 @@ La build mai apar 7 avertismente, toate în `vmlinux.h` generat, la compilarea e
 
 ## Ce arată pe workload-uri
 
-Analiza e în [REPORT.md](../REPORT.md). Pe scurt:
+Analiza e în [REPORT.pdf](../REPORT.pdf). Pe scurt:
 
 - **Socket-urile fac cele mai multe syscall-uri:** un `sendto` și un `recvfrom` pe mesaj (3 021 840 la consumer pentru 3 000 000 de mesaje, identic la `unix` și `net`). `shm` face 1 134 207, toate `futex`.
 - **La `shm` datele nu trec prin kernel:** 3107 bytes citiți prin syscall-uri față de 96 MB, dar de 10–14 ori mai multe comutări de context și o treime din apeluri întoarse cu eroare (`EAGAIN`).
@@ -196,7 +196,7 @@ După push, un coleg de echipă a rulat proiectul pe altă mașină (un VM tempo
 
 Tot atunci: la fișierele cu două procese, `summarize.py` eticheta consumer-ul cu `bash` (numele din primul eșantion, de dinainte de `exec`); acum folosește numele din ultimul.
 
-**Linia goală schimbă cifrele din `results/` cu un mesaj.** Producer-ul trimite linia goală ca pe orice alt mesaj, deci rulările `market-data-long` din `results/` (și scenariile `baseline`, `cpu-load`, `slow-consumer`, și overhead-ul) au 3 000 001 mesaje: de aici cele 3 000 001 `sendto`. Nu am refăcut rezultatele pentru un mesaj din trei milioane; [REPORT.md](../REPORT.md) spune acum 3 000 001 și explică de ce o rulare nouă are cu unul mai puțin. Verificat cu generatorul corectat: 3 000 000 `sendto`, 3 000 001 `recvfrom`.
+**Linia goală schimbă cifrele din `results/` cu un mesaj.** Producer-ul trimite linia goală ca pe orice alt mesaj, deci rulările `market-data-long` din `results/` (și scenariile `baseline`, `cpu-load`, `slow-consumer`, și overhead-ul) au 3 000 001 mesaje: de aici cele 3 000 001 `sendto`. Nu am refăcut rezultatele pentru un mesaj din trei milioane; [REPORT.pdf](../REPORT.pdf) spune acum 3 000 001 și explică de ce o rulare nouă are cu unul mai puțin. Verificat cu generatorul corectat: 3 000 000 `sendto`, 3 000 001 `recvfrom`.
 
 **Ce nu am schimbat.** Pe mașina colegului au picat și 5 verificări de scheduler și 3 de aplicație, pe care el le pune pe seama emulării. Aici trec toate (38 din 38 și 28 din 28), deci nu am relaxat nicio toleranță pe baza unei rulări pe care nu o pot reproduce. Rămâne de văzut ce dau pe VM-ul cursului.
 
@@ -217,10 +217,10 @@ Tot atunci: la fișierele cu două procese, `summarize.py` eticheta consumer-ul 
 
 ## Limite cunoscute
 
-- **Nimic nu a fost rulat pe VM-ul de curs.** Toate cifrele din `results/`, `plots/` și [REPORT.md](../REPORT.md) sunt din containerul descris în raport (x86_64 prin Rosetta pe un kernel arm64).
+- **Nimic nu a fost rulat pe VM-ul de curs.** Toate cifrele din `results/`, `plots/` și [REPORT.pdf](../REPORT.pdf) sunt din containerul descris în raport (x86_64 prin Rosetta pe un kernel arm64).
 - **Fiecare combinație din `results/` e rulată o singură dată.** La `shm`, numărul de `futex` diferă de la o rulare la alta (între 1,24 și 2,03 milioane în rulările de overhead).
 - **Rezultatele au fost făcute înainte de corectura de semn din `ns_pid_of()`.** Schimbarea nu modifică ce face programul; după ea, `scripts/validate.sh` trece integral.
-- **`results/disk/` nu se reface cu `run.sh`.** Comanda e în [REPORT.md](../REPORT.md), secțiunea 11.
+- **`results/disk/` nu se reface cu `run.sh`.** Comanda e în [REPORT.pdf](../REPORT.pdf), secțiunea 11.
 - **Toleranța de la trezire e aleasă pentru mediul de aici** (0,1 ms pe trezire, față de ~7 µs măsurați). Pe o mașină cu ieșire din idle mult mai lentă, verificarea poate pica fără ca observer-ul să greșească.
 - **`scripts/validate.sh` verifică doar că rulările observate au date,** nu și valorile lor; valorile sunt verificate de cele trei `validate-*.py`, pe programele de test.
 - **Dacă se editează `run.sh` sau un script cât timp rulează o măsurătoare, rularea în curs se strică** (bash citește scriptul pe măsură ce îl execută). Mi s-a întâmplat o dată; fișierul afectat a fost refăcut.
@@ -230,6 +230,6 @@ Tot atunci: la fișierele cu două procese, `summarize.py` eticheta consumer-ul 
 1. Pachetele: `sudo apt install -y build-essential clang llvm libbpf-dev bpftool python3-matplotlib bpftrace stress-ng clang-format`.
 2. `scripts/validate.sh`. Acolo binarele Bazel sunt native, deci validarea de aplicație nu mai are nevoie de `APP_BIN`.
 3. Dacă un program BPF e respins de verifier-ul de acolo, logul (`observer -vv`) spune care. Programele de page fault se dezactivează deja singure; pentru celelalte ar fi nevoie de o corectură.
-4. Opțional, cifrele raportului de pe VM: comenzile din [REPORT.md](../REPORT.md), secțiunea 11, apoi actualizarea cifrelor.
+4. Opțional, cifrele raportului de pe VM: comenzile din [REPORT.pdf](../REPORT.pdf), secțiunea 11, apoi actualizarea cifrelor.
 5. `sudo scripts/compare-tools.py market-data-long unix`, pentru coloanele `strace` și `perf` din secțiunea 8.2 a raportului.
 6. De verificat cu ochiul: `process_exec` apare o singură dată pe `exec`, stivele au mai multe cadre pe binarele Bazel, `io-intensive` are ~10 000 de `block_io_requests` direct din `run.sh`.
