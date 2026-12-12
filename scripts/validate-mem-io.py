@@ -160,12 +160,12 @@ def main():
             check(name, f"io[] {kind} {fname} {key}".replace("  ", " "),
                   got, want)
 
-        # dd prints three short messages besides the data.
+        # status=none: without it dd reports on stderr, and how much it
+        # writes there depends on its version and on the locale.
         name = "dd bs=4k count=1000 to /dev/null"
         samples, _, _ = run(["dd", "if=/dev/zero", "of=/dev/null", "bs=4k",
-                             "count=1000"], None, tmp)
-        check(name, "write_bytes", total(samples, "write_bytes"), 4096000,
-              abs_tol=300)
+                             "count=1000", "status=none"], None, tmp)
+        check(name, "write_bytes", total(samples, "write_bytes"), 4096000)
         check(name, "write_operations", total(samples, "write_operations"),
               1000, abs_tol=5)
         # Nothing dd writes reaches a disk. Loading the program may read

@@ -17,6 +17,7 @@
 #               ones Bazel built (bazel-bin/<workload>)
 #             RESULTS_DIR: directory of the output file instead of results/
 # Output:     results/<workload>-<ipc>-<role>.json (one JSON object per line)
+#             exits with 1 if the observer collected no samples
 #
 # An observed process starts stopped and goes on once the observer is
 # attached, so the file covers it from its first instruction to its exit.
@@ -178,4 +179,9 @@ wait "${consumers[@]}" "$producer" || true
 # Let the observer emit the last interval.
 sleep 1.5
 
-echo "Observer output: $out ($(grep -c '"event":"sample"' "$out" || true) samples)"
+samples=$(grep -c '"event":"sample"' "$out" || true)
+echo "Observer output: $out ($samples samples)"
+if [ "$samples" -eq 0 ]; then
+	echo "$0: the observer collected no samples" >&2
+	exit 1
+fi

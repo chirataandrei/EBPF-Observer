@@ -25,7 +25,7 @@ Observer-ul (`observer/`, C + eBPF + `libbpf`) se atașează la unul sau mai mul
 
 Răspunsurile la cele trei întrebări, pe scurt:
 
-- **Socket-urile fac cele mai multe syscall-uri, iar `unix` și `net` fac la fel de multe:** un `sendto` și un `recvfrom` pentru fiecare mesaj (3 000 000 de mesaje → 3 021 840 de syscall-uri la consumer, pe ambele). `shm` face de ~2,7 ori mai puține, toate `futex`. Numărul ține însă de cum folosește programul mecanismul, nu de mecanism: la `cpu-intensive`, `unix` trimite totul în 10 apeluri `writev`, iar `net` face 10 000 de `sendto`.
+- **Socket-urile fac cele mai multe syscall-uri, iar `unix` și `net` fac la fel de multe:** un `sendto` și un `recvfrom` pentru fiecare mesaj (3 000 001 mesaje → 3 021 840 de syscall-uri la consumer, pe ambele). `shm` face de ~2,7 ori mai puține, toate `futex`. Numărul ține însă de cum folosește programul mecanismul, nu de mecanism: la `cpu-intensive`, `unix` trimite totul în 10 apeluri `writev`, iar `net` face 10 000 de `sendto`.
 - **La `shm` datele nu trec prin kernel.** Kernelul e chemat doar pentru sincronizare (`futex`), când un proces trebuie să adoarmă sau să-l trezească pe celălalt. De aceea numărul de syscall-uri depinde de potrivirea dintre ritmul celor două procese (diferă de la o rulare la alta), o treime din apeluri se întorc cu eroare, comutările de context sunt de 10–14 ori mai multe, iar bytes citiți prin syscall-uri sunt practic zero.
 - **La `cpu-intensive` histograma e aproape goală și aproape toată în `<10us`; la `io-intensive` două treimi din apeluri trec în `<100us`** (pe disc real: o treime în `<1ms`), pentru că fiecare mesaj costă un `write` și un `fsync`. La primul, timpul se duce în user space (procesul stă pe CPU toată viața lui și petrece ~7 ms în syscall-uri); la al doilea, în syscall-uri (630 ms din cele 670 ms de viață, cea mai mare parte blocat).
 
@@ -68,9 +68,11 @@ Tabelele din raport vin din `scripts/summarize.py results`, iar graficele din `s
 | Workload | Ce face | Mărime |
 |---|---|---|
 | `market-data` | producer-ul trimite actualizări `SIMBOL PREȚ`, consumer-ul le pune într-un hashmap | 100 de mesaje |
-| `market-data-long` | același cod, cu un fișier de intrare generat (`gen-updates.sh`); adăugat de mine, pentru că 100 de mesaje dau un singur eșantion | 3 000 000 de mesaje |
+| `market-data-long` | același cod, cu un fișier de intrare generat (`gen-updates.sh`); adăugat de mine, pentru că 100 de mesaje dau un singur eșantion | 3 000 001 mesaje în rulările din `results/` (vezi mai jos) |
 | `cpu-intensive` | producer-ul calculează valori (Collatz), consumer-ul calculează din nou pe fiecare | 10 000 de valori × 3000 de pași (`unix`, `net`); 50 000 × 5000 (`shm`) |
 | `io-intensive` | ca `market-data`, dar consumer-ul scrie fiecare actualizare într-un fișier și face `fsync` | 10 000 de mesaje |
+
+**`market-data-long` a avut în aceste rulări 3 000 001 mesaje, nu 3 000 000.** Generatorul fișierului de intrare adăuga la sfârșit o linie goală, pe care producer-ul o trimite ca pe orice alt mesaj. Generatorul a fost corectat după ce rezultatele erau făcute și scrie acum exact 3 000 000 de linii, deci o rulare nouă are cu un mesaj (un `sendto` și un `recvfrom`) mai puțin decât cifrele de aici.
 
 Workload-urile din enunț nu au fost modificate. La `cpu-intensive`, varianta `shm` are în cod de ~8 ori mai multă muncă decât celelalte două, deci duratele lor nu se compară între ele.
 
@@ -92,7 +94,7 @@ Syscall-uri pe toată viața procesului (`syscall_count` adunat pe eșantioane),
 | workload | `shm` | `unix` | `net` |
 |---|--:|--:|--:|
 | `market-data` (100 de mesaje) | 139 / 147 | 238 / 250 | 238 / 249 |
-| `market-data-long` (3 000 000 de mesaje) | 1 134 207 / 1 036 507 | 3 021 840 / 3 028 071 | 3 021 840 / 3 028 070 |
+| `market-data-long` (3 000 001 mesaje) | 1 134 207 / 1 036 507 | 3 021 840 / 3 028 071 | 3 021 840 / 3 028 070 |
 | `cpu-intensive` (10 000 de valori; 50 000 la `shm`) | 137 / 138 | 145 / 152 | 10 136 / 10 140 |
 | `io-intensive` (10 000 de mesaje) | 30 121 / 20 036 | 30 208 / 10 239 | 30 209 / 10 238 |
 
@@ -116,7 +118,7 @@ Din ce sunt făcute cifrele, după tabelul per syscall (`syscalls[]`, secțiunea
 
 **Socket-urile fac cele mai multe syscall-uri, iar `unix` și `net` sunt la egalitate.**
 
-- **La socket-uri, un mesaj costă un syscall de fiecare parte.** Producer-ul face un `sendto` pentru fiecare mesaj, consumer-ul un `recvfrom`: 3 000 001 și 3 000 002 la 3 000 000 de mesaje (apelul în plus al consumer-ului e cel care întoarce 0, la închiderea conexiunii). Kernelul e singurul drum între cele două procese, deci fiecare mesaj trebuie să intre în el o dată la trimitere și o dată la primire.
+- **La socket-uri, un mesaj costă un syscall de fiecare parte.** Producer-ul face un `sendto` pentru fiecare mesaj, consumer-ul un `recvfrom`: 3 000 001 și 3 000 002 la 3 000 001 mesaje (apelul în plus al consumer-ului e cel care întoarce 0, la închiderea conexiunii). Kernelul e singurul drum între cele două procese, deci fiecare mesaj trebuie să intre în el o dată la trimitere și o dată la primire.
 - **`unix` și `net` fac același număr de apeluri** (3 021 840 la consumer, identic), pentru că codul e același: `send_all` / `recv_all` pe câte un mesaj. Tipul socket-ului schimbă cât costă un apel, nu câte sunt. Diferența se vede în bytes: 96 003 139 citiți pe `unix` față de 81 003 134 pe `net`, adică exact 32 și 27 de bytes pe mesaj (structura `PacketData` e împachetată cu `#pragma pack` doar în varianta `net`).
 - **`shm` face de ~2,7 ori mai puține** (1,13 milioane față de 3,02 milioane la consumer) și niciunul nu transportă date: sunt apeluri `futex`, făcute doar când un proces trebuie să aștepte sau să-l trezească pe celălalt (secțiunea 3.2). La `market-data`, unde buffer-ul de 100 de locuri încape toate cele 100 de mesaje, `shm` nu face **niciun** syscall pentru transfer: 139 de apeluri față de 238, din care 101 sunt `recvfrom`.
 - **Restul apelurilor sunt aceleași la toate trei:** ~138 la pornire și oprire, 21 702 `write` (afișarea „Consumed N”, în blocuri de 4096 de bytes, pentru că ieșirea standard nu e un terminal) și, la producer, 6226 de `read` din fișierul de intrare.

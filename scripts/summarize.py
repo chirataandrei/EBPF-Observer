@@ -58,11 +58,13 @@ def summarize(rows):
     for r in active:
         for i, v in enumerate(r["syscall_duration_histogram"]):
             hist[i] += v
+    # Schema 1 has no interval_ms: its samples are one second apart.
+    secs = sum(r.get("interval_ms", 1000) for r in active) / 1000
     return {
         "samples": len(rows),
-        "active": len(active),
+        "active": secs,
         "total": total,
-        "per_sec": total / len(active) if active else 0,
+        "per_sec": total / secs if secs else 0,
         "errors": sum(r["syscall_errors"] for r in active),
         "unmatched": sum(r["unmatched_exits"] for r in active),
         "start_fail": sum(r["start_failures"] for r in active),
@@ -163,7 +165,10 @@ def main():
         for pid, rows in groups.items():
             label = role
             if len(groups) > 1:
-                label = f"{role}:{rows[0].get('comm', pid)}"
+                # The last sample: run.sh starts an observed process
+                # stopped, so its first one may still carry the shell's
+                # name.
+                label = f"{role}:{rows[-1].get('comm', pid)}"
             data.append((workload, ipc, label, summarize(rows),
                          sched_summary(rows), mem_io_summary(rows),
                          app_summary(rows)))
@@ -172,7 +177,7 @@ def main():
           "| errors | unmatched | start fail |")
     print("|---|---|---|--:|--:|--:|--:|--:|--:|")
     for w, ipc, role, s, _, _, _ in data:
-        print(f"| {w} | {ipc} | {role} | {s['active']} | {s['total']} "
+        print(f"| {w} | {ipc} | {role} | {s['active']:.1f} | {s['total']} "
               f"| {s['per_sec']:.0f} | {s['errors']} | {s['unmatched']} "
               f"| {s['start_fail']} |")
 

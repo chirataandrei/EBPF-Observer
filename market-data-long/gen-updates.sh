@@ -9,5 +9,4 @@ awk -v n="$n" 'BEGIN {
 	srand(42);
 	for (i = 0; i < n; i++)
 		printf "%s %d\n", s[int(rand() * 10) + 1], int(rand() * 1000) + 1;
-	printf "\n";
 }' >updates.txt

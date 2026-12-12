@@ -22,6 +22,7 @@ Puncte din enunț acoperite:
 | 6.2 | format, avertismente, `ARHITECTURA.md`, `CLAUDE.md`, o corectură în `FAZA4.md` | `formatting and docs cleanup` |
 | P.2 + 6.4 | `REPORT.md` | `final report` |
 | documentație | acest fișier, `PROGRES.md` | `docs for Phase 6` |
+| după verificarea unui coleg | patru corecturi în scripturi (mai jos) | `fixes from an independent check` |
 | 6.3 | rularea pe VM-ul de curs | nefăcut |
 
 ## Cum rulezi
@@ -181,6 +182,23 @@ Câteva lucruri au ieșit la iveală abia la refacerea rezultatelor, cu procesel
 - `cpu-intensive` `shm` face de ~8 ori mai multă muncă decât celelalte două variante (50 000 de valori × 5000 de pași față de 10 000 × 3000), deci duratele lor nu se compară;
 - `cpu-intensive` `unix` trimite toate valorile în 10 apeluri `writev`, pe când `net` face 10 000 de `sendto`: același socket, de 1000 de ori mai puține syscall-uri;
 - pachetul are 27 de bytes la `net` și 32 la `unix` pentru că structura e împachetată (`#pragma pack(1)`) doar în varianta `net`. [FAZA4.md](FAZA4.md) explica greșit diferența prin citiri parțiale; am corectat acolo.
+
+## Corecturi după o verificare independentă
+
+După push, un coleg de echipă a rulat proiectul pe altă mașină (un VM temporar, emulat, nu VM-ul cursului) și a semnalat patru probleme. Le-am verificat în cod; toate erau reale.
+
+| Problemă | Cauză | Corectură |
+|---|---|---|
+| `run.sh` se termina cu succes și când observer-ul nu scrisese niciun eșantion | ultima linie doar afișa numărul de eșantioane | `run.sh` iese cu cod 1 și un mesaj pe stderr dacă sunt 0 eșantioane; `scripts/run-all.sh` îl raportează atunci ca eșuat |
+| `scripts/summarize.py`: coloana `calls/s` era greșită la alt interval decât o secundă | împărțea la numărul de eșantioane, nu la timp | împarte la suma `interval_ms`; coloana `active s` e acum în secunde. La scenariile eșantionate la 100 ms, cifra veche era de 10 ori prea mică |
+| `market-data-long/gen-updates.sh` scria o linie goală la sfârșit | un `printf "\n"` în plus | scos; fișierul are exact 3 000 000 de linii |
+| `scripts/validate-mem-io.py`: testul cu `dd` depindea de mesajele lui `dd` | `dd` își scrie raportul pe stderr, iar lungimea lui depinde de versiune și de limbă | `status=none`; `write_bytes` se compară acum exact (4 096 000) |
+
+Tot atunci: la fișierele cu două procese, `summarize.py` eticheta consumer-ul cu `bash` (numele din primul eșantion, de dinainte de `exec`); acum folosește numele din ultimul.
+
+**Linia goală schimbă cifrele din `results/` cu un mesaj.** Producer-ul trimite linia goală ca pe orice alt mesaj, deci rulările `market-data-long` din `results/` (și scenariile `baseline`, `cpu-load`, `slow-consumer`, și overhead-ul) au 3 000 001 mesaje: de aici cele 3 000 001 `sendto`. Nu am refăcut rezultatele pentru un mesaj din trei milioane; [REPORT.md](REPORT.md) spune acum 3 000 001 și explică de ce o rulare nouă are cu unul mai puțin. Verificat cu generatorul corectat: 3 000 000 `sendto`, 3 000 001 `recvfrom`.
+
+**Ce nu am schimbat.** Pe mașina colegului au picat și 5 verificări de scheduler și 3 de aplicație, pe care el le pune pe seama emulării. Aici trec toate (38 din 38 și 28 din 28), deci nu am relaxat nicio toleranță pe baza unei rulări pe care nu o pot reproduce. Rămâne de văzut ce dau pe VM-ul cursului.
 
 ## Abateri de la plan
 
