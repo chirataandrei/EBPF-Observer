@@ -39,6 +39,8 @@ genrule(
     ],
 )
 
+# -Wno-unused-parameter: libbpf's BPF_PROG gives every program a ctx
+# argument. -Wno-missing-declarations: warnings from the generated vmlinux.h.
 genrule(
     name = "observer_bpf_o",
     srcs = [
@@ -48,7 +50,8 @@ genrule(
     ] + BPF_HDRS,
     outs = ["observer.bpf.o"],
     cmd = KERNEL_ARCH + "clang -g -O2 -target bpf -D__TARGET_ARCH_$$A " +
-          "-mcpu=v3 -Wno-missing-declarations " +
+          "-mcpu=v3 -Wall -Wextra -Wno-unused-parameter " +
+          "-Wno-missing-declarations " +
           "-I$(RULEDIR) -I$$(dirname $(location observer.bpf.c)) " +
           "-c $(location observer.bpf.c) -o $@",
 )

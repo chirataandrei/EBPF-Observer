@@ -1,6 +1,6 @@
 # Arhitectura proiectului eBPF Observer
 
-> Secțiunea 4 descrie observer-ul de după TODO 1–6. Faza 0 a bonusului (mai multe procese, map-ul `threads`, ring buffer, opțiuni CLI, logging, modul spawn) a schimbat map-urile și împărțirea pe fișiere: vezi [FAZA0.md](FAZA0.md). Metricile de scheduler (Faza 1) sunt descrise în [FAZA1.md](FAZA1.md), iar fazele următoare în `FAZA2.md`–`FAZA5.md`; stadiul la zi e în [PROGRES.md](PROGRES.md).
+> Secțiunile 1–6 explică proiectul pornind de la partea obligatorie (TODO 1–6): ce e un program eBPF, cum se construiește, cum se măsoară un syscall. Secțiunea 4 descrie observer-ul în forma lui minimă, care a rămas nucleul celui final. **Secțiunea 7 descrie observer-ul așa cum e acum**, după bonus: toate programele, map-urile și modulele. Detaliile fiecărei funcționalități sunt în [REPORT.md](REPORT.md) și în `FAZA0.md`–`FAZA6.md`.
 
 Acest document explică cum sunt organizate piesele proiectului, cum comunică între ele și ce se întâmplă, pas cu pas, de la `bazel build` până la linia JSON din `results/`.
 
@@ -76,20 +76,32 @@ flowchart LR
 ```text
 ebpf-observer/
 ├── MODULE.bazel, .bazelversion   # workspace Bazel (rules_cc), versiune fixată
-├── run.sh                        # orchestrează un experiment complet
+├── run.sh                        # un experiment complet: workload + observer
+├── REPORT.md                     # analiza și descrierea funcționalităților
 ├── example/                      # contor minimal de syscall-uri: punctul de start
-├── observer/                     # ← AICI se lucrează
+├── observer/                     # observer-ul
 │   ├── observer.h                # tipuri comune kernel ↔ user
-│   ├── observer.bpf.c            # partea din kernel (TODO 1–4)
-│   ├── main.c                    # partea din user space (TODO 5–6)
+│   ├── observer.bpf.c            # map-urile, syscall-urile, ciclul de viață
+│   ├── sched.bpf.h, syscall.bpf.h, mem.bpf.h, io.bpf.h, app.bpf.h
+│   │                             # fragmentele BPF, pe domenii
+│   ├── main.c, cli.c, log.c, output.c, targets.c, events.c,
+│   │   syscalls.c, io.c, fds.c, app.c, selfstats.c, obs.h
+│   │                             # user space, pe module
+│   ├── syscall_names.awk         # generează tabelul număr → nume de syscall
 │   └── BUILD.bazel               # pipeline-ul de build eBPF
-├── market-data/                  # workload de referință
+├── market-data/                  # workload de referință (100 de mesaje)
 ├── cpu-intensive/                # consumer care calculează mult
-└── io-intensive/                 # consumer care scrie mult pe disc
-    └── <variantă>/               # shm/, unix-sock/, net-sock/ (+ net-sock-iovec/)
-        ├── producer.c
-        ├── consumer.c
-        └── include/utils.h       # structura pachetului, constante IPC
+├── io-intensive/                 # consumer care scrie mult pe disc
+│   └── <variantă>/               # shm/, unix-sock/, net-sock/ (+ net-sock-iovec/)
+│       ├── producer.c
+│       ├── consumer.c
+│       └── include/utils.h       # structura pachetului, constante IPC
+├── market-data-long/             # market-data cu 3 milioane de mesaje (adăugat)
+├── scenarios/                    # copie configurabilă a market-data (adăugat)
+├── testloads/                    # programe mici cu comportament cunoscut (adăugat)
+├── scripts/                      # rulare în serie, scenarii, validare, tabele, grafice
+├── results/                      # ieșirile observer-ului (livrabile)
+└── plots/                        # graficele făcute din results/
 ```
 
 ---
@@ -317,12 +329,14 @@ Acestea sunt **așteptări**, nu rezultate. Raportul trebuie să le confirme sau
     ├─ cd io-intensive/net-sock/           (fișierele de input au cale relativă)
     ├─ io-net-producer &         → PID P   (creează socket-ul, așteaptă accept)
     ├─ sleep 0.5
-    ├─ io-net-consumer &         → PID C   (se conectează, începe fluxul)
+    ├─ ( kill -STOP $BASHPID; exec io-net-consumer ) &   → PID C, oprit înainte de exec
     ├─ sudo observer C > results/io-intensive-net-consumer.json &
+    ├─ așteaptă linia meta       (observer-ul o scrie după ce s-a atașat)
+    ├─ kill -CONT C                       (consumer-ul pornește, deja observat)
     │
     ├─ wait C P                           (până se termină workload-ul)
-    ├─ sleep 1.5                          (ultimul interval complet)
-    └─ trap EXIT → kill observer
+    ├─ sleep 1.5                          (observer-ul scrie ultimul interval și iese singur)
+    └─ trap EXIT → kill pentru ce a mai rămas
 ```
 
 ```mermaid
@@ -333,42 +347,130 @@ sequenceDiagram
     participant O as observer
     participant K as kernel (BPF)
     R->>P: pornește
-    R->>C: pornește (după 0.5s)
-    C->>P: connect / shm_open
+    R->>C: pornește oprit (SIGSTOP înainte de exec)
     R->>O: sudo observer PID_C
-    O->>K: load + attach (target_tgid = PID_C)
+    O->>K: load + attach, PID_C în map-ul targets
+    O->>R: linia meta
+    R->>C: SIGCONT
+    C->>P: connect / shm_open
     loop fiecare mesaj
         P->>C: date prin IPC
         C->>K: syscall → sys_enter/sys_exit → actualizează maps
     end
-    loop fiecare secundă
-        O->>K: citește stats (per-CPU)
-        O->>R: linie JSON → results/*.json
+    loop fiecare interval
+        O->>K: citește map-urile
+        O->>R: linii JSON → results/*.json
     end
     C-->>R: exit
-    R->>O: kill (trap EXIT)
+    O-->>R: iese singur după ultimul eșantion
 ```
 
-Observer-ul se atașează **după** ce consumer-ul a pornit, deci primele syscall-uri sunt ratate și pot apărea câteva `unmatched_exits` la început. E normal.
+**De ce pornește oprit procesul observat.** Atașarea durează ~0,3 s, iar `market-data` își termină cele 100 de mesaje în câteva milisecunde: atașat după pornire, observer-ul nu mai găsea procesul. Procesul observat (consumer-ul, producer-ul sau amândoi, după rol) e pornit într-un subshell care își trimite singur `SIGSTOP` înainte de `exec`. `run.sh` îi dă `SIGCONT` abia după ce observer-ul a scris linia `meta`. Fișierul acoperă astfel procesul de la prima instrucțiune până la ieșire, fără `unmatched_exits`. Prețul: timpul petrecut oprit apare ca timp off-CPU blocat în primul eșantion (~50 ms; ~550 ms la rolul `both`, unde consumer-ul așteaptă și cele 0,5 s lăsate producer-ului).
+
+Cu rolul `both`, observer-ul primește ambele PID-uri și scrie câte o linie `sample` pentru fiecare proces. Variabilele de mediu (`OBSERVER_ARGS`, `RUN_NAME`, `RESULTS_DIR`, `CONSUMER_CGROUP`, `WORKLOAD_BIN`, `SC_*`) sunt descrise în antetul scriptului.
 
 ---
 
-## 7. Puncte de extensie (bonus)
+## 7. Observer-ul final (după bonus)
 
-> Primele două puncte de mai jos (mai multe procese, ring buffer) sunt implementate în Faza 0, iar „metrică nouă” se face acum altfel (fără `stats_add`/`stats_sub`): vezi [FAZA0.md](FAZA0.md#cum-se-adaugă-o-metrică-nouă).
+Nucleul din secțiunea 4 a rămas: durata unui syscall se măsoară între `sys_enter` și `sys_exit`, contoarele sunt cumulative și per-CPU, iar user space face diferența pe interval. În jurul lui s-au adăugat ținte multiple, stare per thread, evenimente individuale și programe pe alte tracepoint-uri.
 
-Arhitectura e gândită să crească pe aceleași axe:
-
-```text
- metrică nouă (ex. context switches)
-   ├─ observer.h       → câmp nou în struct syscall_stats (sau struct nou)
-   ├─ observer.bpf.c   → program nou pe tracepoint (sched/sched_switch)
-   ├─ main.c           → stats_add / stats_sub / print_sample
-   └─ JSON             → cheie cu numele din observer/README.md
-
- mai multe procese     → target_tgid (constantă) devine un HASH map de PID-uri
- evenimente individuale → BPF_MAP_TYPE_RINGBUF (thread_start/exit, alerte de latență)
- per-syscall           → map indexat după ctx->id (numărul syscall-ului)
+```mermaid
+flowchart LR
+    subgraph K["Kernel"]
+        SYS["raw_syscalls<br/>sys_enter / sys_exit"]
+        SCH["sched_switch, wakeup,<br/>migrate_task"]
+        LIFE["sched_process_fork,<br/>exit, exec"]
+        MEM["handle_mm_fault,<br/>kmem/rss_stat"]
+        BLK["block_io_start,<br/>rq_issue, rq_complete"]
+        UP["uprobes: work_publish,<br/>work_start, work_finish"]
+        IT["iter/task"]
+        TG[("targets")]
+        TH[("threads")]
+        ST[("stats")]
+        OTH[("sc_stats, fd_stats,<br/>rss, app, blk_devs")]
+        RB[("events<br/>ring buffer")]
+    end
+    subgraph U["User space (observer)"]
+        MAIN["main.c<br/>buclă de eșantionare"]
+        TS["targets.c"]
+        EV["events.c"]
+        OUT["output.c<br/>JSON Lines"]
+    end
+    SYS --> TH & ST & OTH & RB
+    SCH --> TH & ST
+    LIFE --> TG & TH & RB
+    MEM --> ST & OTH
+    BLK --> ST & OTH
+    UP --> ST & OTH
+    IT -- "la cerere" --> TS
+    TS --> TG & TH
+    ST & OTH -- "la fiecare interval" --> MAIN
+    RB -- "ring_buffer__poll" --> EV
+    MAIN & EV --> OUT
 ```
 
-Toate metricile suplimentare și tracepoint-urile sugerate sunt descrise în `observer/README.md`.
+### 7.1 Programele BPF
+
+| Program | Punct de atașare | Fișier | Ce face |
+|---|---|---|---|
+| `on_sys_enter`, `on_sys_exit` | `tracepoint/raw_syscalls/sys_enter`, `sys_exit` | `observer.bpf.c` | durata syscall-ului, histograma, erorile; la ieșire și tabelul per syscall, bytes de I/O, I/O pe descriptor, evenimentul de syscall lent (`syscall.bpf.h`, `io.bpf.h`) |
+| `on_fork`, `on_task_exit`, `on_exec` | `tp_btf/sched_process_fork`, `exit`, `exec` | `observer.bpf.c` | thread-uri și procese noi (`--tree`, modul spawn), `thread_start` / `thread_exit` / `process_*`, curățarea stării |
+| `dump_tasks` | `iter/task` | `observer.bpf.c` | rulat la cerere: traduce PID-urile din namespace în tgid-uri globale, găsește thread-urile și descendenții, dă starea de pornire (pe CPU / runnable, timp de CPU, RSS) |
+| `on_switch`, `on_wakeup`, `on_wakeup_new`, `on_migrate` | `tp_btf/sched_switch`, `sched_wakeup`, `sched_wakeup_new`, `sched_migrate_task` | `sched.bpf.h` | timp pe CPU, comutări voluntare / involuntare, întârziere runnable, off-CPU, migrări |
+| `on_fault_enter`, `on_fault_exit` | `fentry` / `fexit` pe `handle_mm_fault` | `mem.bpf.h` | page faults minore / majore și durata lor |
+| `on_rss_stat` | `tracepoint/kmem/rss_stat` | `mem.bpf.h` | memoria rezidentă pe categorii |
+| `on_io_start`, `on_rq_issue`, `on_rq_complete` | `tp_btf/block_io_start`, `block_rq_issue`, `block_rq_complete` | `io.bpf.h` | cererile de disc ale procesului și latența lor; totaluri pe dispozitiv |
+| `on_work_publish`, `on_work_start`, `on_work_finish` | uprobes pe marcajele din binarele date cu `--app` | `app.bpf.h` | latența mesajului, timpul de procesare, adâncimea cozii |
+
+Toate programele filtrează la fel: caută tgid-ul global în `targets` (sau tid-ul în `threads`) și ies imediat dacă procesul nu e observat.
+
+### 7.2 Map-urile
+
+| Map | Tip | Cheie → valoare | Rol |
+|---|---|---|---|
+| `targets` | HASH | tgid global → `{slot, PID în namespace, flags}` | ce procese sunt observate; filtrul tuturor programelor |
+| `threads` | HASH | tid global → `struct thread_state` | starea per thread: syscall-ul în curs, timestamp-urile de scheduler, fault-ul în curs, mesajul în lucru |
+| `stats` | PERCPU_ARRAY | slot → `struct proc_stats` | toate contoarele cumulative ale unui proces (doar `__u64`) |
+| `sc_stats` | PERCPU_HASH | `{slot, nr}` → `struct sc_stat` | număr, erori, timp total și maxim pe interval pentru fiecare syscall |
+| `io_class` | ARRAY | număr de syscall → citire / scriere | completat de user space după numele syscall-urilor |
+| `fd_stats` | LRU_HASH | `{slot, fd, inode}` → bytes, operații, tip, nume | I/O pe descriptor |
+| `rss` | ARRAY | slot → bytes pe categorii | valoare instantanee |
+| `app` | ARRAY | slot → ultimul ID publicat / început | valoare instantanee, pentru `queue_depth` |
+| `rq_start` | HASH | adresa cererii de disc → proprietar, momentul trimiterii | latența block I/O |
+| `blk_devs` | PERCPU_HASH | dispozitiv → cereri, bytes, histogramă | liniile `block_device` |
+| `events` | RINGBUF | `struct event` | evenimente individuale: ciclul de viață, syscall-uri lente (cu stivă la `--stacks`) |
+
+Un proces observat primește un **slot** (un index), care nu se refolosește. Contoarele cumulative stau în `stats[slot]`, deci adunarea pe CPU-uri și diferența pe interval din user space sunt aceleași pentru orice metrică. Valorile instantanee (RSS, pozițiile din coadă) au map-uri separate, pentru că din ele nu se face diferență.
+
+### 7.3 User space
+
+| Fișier | Rol |
+|---|---|
+| `main.c` | încărcare, atașare, bucla de eșantionare pe termene `CLOCK_MONOTONIC`, `ring_buffer__poll` între eșantioane |
+| `cli.c` | opțiunile din linia de comandă |
+| `log.c` | niveluri de log, fișier de log, mesajele libbpf |
+| `output.c` | writer-ul JSON Lines (`jw_*`), liniile `meta` și `sample` |
+| `targets.c` | lista de ținte, rularea iteratorului, modul spawn, corecția pentru intervalele în curs |
+| `events.c` | evenimentele din ring buffer, lista celor mai lente syscall-uri, alertele |
+| `syscalls.c` | tabelul per syscall pe interval, numele syscall-urilor |
+| `io.c`, `fds.c` | clasele de I/O, liniile `block_device`, tabelul `io[]` pe descriptor |
+| `app.c` | `--app`: verificarea binarului, atașarea uprobes, `queue_depth` |
+| `selfstats.c` | `--self-stats`: costul programelor BPF și al procesului observer |
+
+### 7.4 Ieșirea
+
+Un fișier are o linie JSON pe obiect, deosebite prin cheia `event`: o linie `meta` (setările rulării), câte o linie `sample` pe proces la fiecare interval, evenimente individuale (`thread_start`, `thread_exit`, `process_start`, `process_exec`, `process_exit`, `latency_alert`), linii `block_device` și, cu `--self-stats`, linii `observer_stats`. Cheile cerute de enunț (`syscall_count`, `syscall_errors`, `unmatched_exits`, `start_failures`, `syscall_duration_histogram`) au rămas neschimbate în linia `sample`. Lista completă a cheilor e în [REPORT.md](REPORT.md).
+
+### 7.5 Cum se adaugă o metrică
+
+```text
+ metrică nouă
+   ├─ observer.h       → contor __u64 nou în struct proc_stats
+   │                     (o valoare instantanee primește map propriu)
+   ├─ *.bpf.h          → programul o actualizează prin slot: slot_stats(slot)
+   ├─ output.c         → o linie în print_sample(), cu numele din observer/README.md
+   └─ nimic altceva: adunarea pe CPU-uri și diferența pe interval sunt generice
+```
+
+Structurile mari nu stau pe stiva BPF (limita e de 512 bytes): se folosesc valori din map sau `bpf_ringbuf_reserve`.

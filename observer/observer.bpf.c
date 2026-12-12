@@ -164,7 +164,7 @@ static __always_inline __u32 ns_pid_of(struct pid *pid)
 	unsigned long numbers = bpf_core_field_offset(struct pid, numbers);
 	unsigned int level = BPF_CORE_READ(pid, level);
 	struct upid up;
-	int i;
+	unsigned int i;
 
 	for (i = 0; i < MAX_PIDNS_LEVEL; i++) {
 		if (i > level)

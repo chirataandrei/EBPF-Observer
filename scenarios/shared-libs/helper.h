@@ -50,7 +50,7 @@ static inline int map_init(HashMap *map, size_t capacity)
 		return -1;
 	}
 
-	Element **buckets = (Element **) calloc(capacity, sizeof(*buckets));
+	Element **buckets = (Element **)calloc(capacity, sizeof(*buckets));
 
 	if (buckets == NULL)
 		return -1;
@@ -75,7 +75,7 @@ static inline int map_init(HashMap *map, size_t capacity)
 static inline int map_set(HashMap *map, const char *symbol, unsigned int price)
 {
 	if (map == NULL || map->element == NULL || map->capacity == 0 ||
-		symbol == NULL || symbol[0] == '\0') {
+	    symbol == NULL || symbol[0] == '\0') {
 		errno = EINVAL;
 		return -1;
 	}
@@ -90,7 +90,7 @@ static inline int map_set(HashMap *map, const char *symbol, unsigned int price)
 	size_t bucket = hash_symbol(symbol) % map->capacity;
 
 	for (Element *entry = map->element[bucket]; entry != NULL;
-		 entry = entry->next) {
+	     entry = entry->next) {
 		if (strcmp(entry->key, symbol) == 0) {
 			entry->value = price;
 			pthread_mutex_unlock(&map->mutex);
@@ -98,7 +98,7 @@ static inline int map_set(HashMap *map, const char *symbol, unsigned int price)
 		}
 	}
 
-	Element *entry = (Element *) malloc(sizeof(*entry));
+	Element *entry = (Element *)malloc(sizeof(*entry));
 
 	if (entry == NULL) {
 		int saved_errno = errno;
@@ -110,7 +110,7 @@ static inline int map_set(HashMap *map, const char *symbol, unsigned int price)
 
 	size_t length = strlen(symbol) + 1;
 
-	entry->key = (char *) malloc(length);
+	entry->key = (char *)malloc(length);
 	if (entry->key == NULL) {
 		int saved_errno = errno;
 
