@@ -36,6 +36,10 @@ struct obs_config {
 	unsigned long alert_us;
 	/* Record user stacks of slow syscalls. */
 	bool stacks;
+	/* Report what the observer itself costs (observer_stats lines). */
+	bool self_stats;
+	/* Leave the scheduler programs out: no scheduler metrics. */
+	bool no_sched;
 };
 
 /* One syscall's figures for the interval being reported. */
@@ -148,6 +152,11 @@ void syscalls_forget(struct targets *ts, struct target *t);
 
 /* events.c */
 struct ring_buffer *events_open(struct targets *ts, int map_fd);
+
+/* selfstats.c */
+int selfstats_init(struct bpf_object *obj);
+void selfstats_sample(__u64 elapsed_ns);
+void selfstats_close(void);
 
 /* main.c */
 __u64 now_ns(void);

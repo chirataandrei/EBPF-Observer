@@ -101,7 +101,8 @@ static int sample(struct targets *ts, struct proc_stats *percpu, int ncpus,
 		}
 	}
 	/* After the counters, so nothing is counted twice. */
-	targets_add_inflight(ts, cur);
+	if (!ts->cfg->no_sched)
+		targets_add_inflight(ts, cur);
 	err = syscalls_sample(ts);
 	if (err) {
 		pr_err("failed to read the per-syscall table: %s",
@@ -238,6 +239,15 @@ int main(int argc, char **argv)
 	skel->rodata->want_stacks = cfg.stacks;
 	/* The task iterator runs on demand, not as an attached probe. */
 	bpf_program__set_autoattach(skel->progs.dump_tasks, false);
+	if (cfg.no_sched) {
+		bpf_program__set_autoload(skel->progs.on_switch, false);
+		bpf_program__set_autoload(skel->progs.on_wakeup, false);
+		bpf_program__set_autoload(skel->progs.on_wakeup_new, false);
+		bpf_program__set_autoload(skel->progs.on_migrate, false);
+	}
+	/* Before load, so every run of every program is counted. */
+	if (cfg.self_stats && selfstats_init(skel->obj))
+		cfg.self_stats = false;
 
 	err = observer_bpf__load(skel);
 	if (!err)
@@ -312,6 +322,8 @@ int main(int argc, char **argv)
 		}
 		if (sample(&ts, percpu, ncpus, now - last, &dropped))
 			goto out;
+		if (cfg.self_stats)
+			selfstats_sample(now - last);
 		if (dropped)
 			raise_threshold(&ts, skel);
 		last = now;
@@ -328,6 +340,7 @@ int main(int argc, char **argv)
 out:
 	ring_buffer__free(rb);
 	observer_bpf__destroy(skel);
+	selfstats_close();
 	free(percpu);
 	if (out && out != stdout)
 		fclose(out);

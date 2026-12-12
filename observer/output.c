@@ -199,6 +199,8 @@ void print_meta(const struct obs_config *cfg, const struct targets *ts)
 	jw_u64("slow_syscall_threshold_us", cfg->top ? cfg->slow_us : 0);
 	jw_u64("alert_threshold_us", cfg->alert_us);
 	jw_u64("stacks", cfg->stacks);
+	jw_u64("scheduler", !cfg->no_sched);
+	jw_u64("self_stats", cfg->self_stats);
 	jw_arr_begin("targets");
 	for (i = 0; i < ts->n; i++) {
 		jw_obj_begin(NULL);
@@ -231,7 +233,7 @@ static void print_syscalls(const struct target *t, unsigned int k)
 	jw_arr_end();
 }
 
-static void print_slowest(const struct target *t)
+static void print_slowest(const struct target *t, bool sched)
 {
 	const struct slow_rec *r;
 	int i;
@@ -244,14 +246,43 @@ static void print_slowest(const struct target *t)
 		jw_i64("tid", r->tid);
 		jw_i64("ret", r->ret);
 		jw_dbl("duration_us", r->duration_ns / 1e3, 1);
-		jw_dbl("blocked_us", r->blocked_ns / 1e3, 1);
-		jw_dbl("runnable_us", r->runnable_ns / 1e3, 1);
-		jw_u64("switches", r->switches);
+		if (sched) {
+			jw_dbl("blocked_us", r->blocked_ns / 1e3, 1);
+			jw_dbl("runnable_us", r->runnable_ns / 1e3, 1);
+			jw_u64("switches", r->switches);
+		}
 		if (r->nframes >= 0)
 			jw_stack("stack", r->frames, r->nframes);
 		jw_obj_end();
 	}
 	jw_arr_end();
+}
+
+/* The scheduler keys of a sample line (absent with --no-sched). */
+static void print_sched(const struct target *t, __u64 elapsed_ns,
+			const struct proc_stats *s)
+{
+	/* cpu_time_ms is cumulative: t->prev holds the running totals. */
+	jw_dbl("cpu_time_ms", ns_to_ms(t->base_cpu_ns + t->prev.cpu_ns), 3);
+	jw_dbl("cpu_percent", elapsed_ns ? 100.0 * s->cpu_ns / elapsed_ns : 0.0,
+	       1);
+	jw_u64("context_switches",
+	       s->voluntary_switches + s->involuntary_switches);
+	jw_u64("voluntary_context_switches", s->voluntary_switches);
+	jw_u64("involuntary_context_switches", s->involuntary_switches);
+	jw_u64("cpu_migrations", s->cpu_migrations);
+	jw_dbl("runnable_delay_ms", ns_to_ms(s->runnable_delay_ns), 3);
+	jw_u64_array("runnable_delay_histogram_us", s->runnable_hist,
+		     LAT_BUCKETS);
+	jw_dbl("off_cpu_time_ms", ns_to_ms(s->offcpu_ns), 3);
+	/* Clamped: the two parts are estimated a few ns apart. */
+	jw_dbl("off_cpu_blocked_ms",
+	       s->offcpu_ns > s->offcpu_runnable_ns
+		       ? ns_to_ms(s->offcpu_ns - s->offcpu_runnable_ns)
+		       : 0.0,
+	       3);
+	jw_dbl("off_cpu_runnable_ms", ns_to_ms(s->offcpu_runnable_ns), 3);
+	jw_u64_array("off_cpu_histogram_us", s->offcpu_hist, LAT_BUCKETS);
 }
 
 void print_sample(const struct targets *ts, const struct target *t,
@@ -275,32 +306,13 @@ void print_sample(const struct targets *ts, const struct target *t,
 	jw_u64_array("syscall_duration_histogram", s->syscall_hist,
 		     SYSCALL_HIST_BUCKETS);
 
-	/* cpu_time_ms is cumulative: t->prev holds the running totals. */
-	jw_dbl("cpu_time_ms", ns_to_ms(t->base_cpu_ns + t->prev.cpu_ns), 3);
-	jw_dbl("cpu_percent", elapsed_ns ? 100.0 * s->cpu_ns / elapsed_ns : 0.0,
-	       1);
-	jw_u64("context_switches",
-	       s->voluntary_switches + s->involuntary_switches);
-	jw_u64("voluntary_context_switches", s->voluntary_switches);
-	jw_u64("involuntary_context_switches", s->involuntary_switches);
-	jw_u64("cpu_migrations", s->cpu_migrations);
-	jw_dbl("runnable_delay_ms", ns_to_ms(s->runnable_delay_ns), 3);
-	jw_u64_array("runnable_delay_histogram_us", s->runnable_hist,
-		     LAT_BUCKETS);
-	jw_dbl("off_cpu_time_ms", ns_to_ms(s->offcpu_ns), 3);
-	/* Clamped: the two parts are estimated a few ns apart. */
-	jw_dbl("off_cpu_blocked_ms",
-	       s->offcpu_ns > s->offcpu_runnable_ns
-		       ? ns_to_ms(s->offcpu_ns - s->offcpu_runnable_ns)
-		       : 0.0,
-	       3);
-	jw_dbl("off_cpu_runnable_ms", ns_to_ms(s->offcpu_runnable_ns), 3);
-	jw_u64_array("off_cpu_histogram_us", s->offcpu_hist, LAT_BUCKETS);
+	if (!ts->cfg->no_sched)
+		print_sched(t, elapsed_ns, s);
 
 	if (ts->cfg->per_syscall)
 		print_syscalls(t, ts->cfg->per_syscall);
 	if (ts->cfg->top)
-		print_slowest(t);
+		print_slowest(t, !ts->cfg->no_sched);
 
 	jw_u64("dropped_events", s->dropped_events);
 	jw_end();

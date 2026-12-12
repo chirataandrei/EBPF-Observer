@@ -43,7 +43,16 @@ static const char usage_text[] =
 	"                        syscall of at least US microseconds "
 	"(default off)\n"
 	"      --stacks          add the user stack to slow syscalls and "
-	"alerts\n";
+	"alerts\n"
+	"\n"
+	"Cost of the observer:\n"
+	"      --self-stats      observer_stats line per interval: runs and "
+	"time of\n"
+	"                        every BPF program, CPU time of the observer\n"
+	"      --no-sched        do not load the scheduler programs (no CPU "
+	"time,\n"
+	"                        context switch, runnable or off-CPU "
+	"metrics)\n";
 
 void usage(FILE *f, const char *prog)
 {
@@ -88,6 +97,8 @@ int parse_args(int argc, char **argv, struct obs_config *cfg)
 		OPT_SLOW_US,
 		OPT_ALERT_US,
 		OPT_STACKS,
+		OPT_SELF_STATS,
+		OPT_NO_SCHED,
 	};
 	static const struct option longopts[] = {
 		{"per-syscall", required_argument, NULL, OPT_PER_SYSCALL},
@@ -95,6 +106,8 @@ int parse_args(int argc, char **argv, struct obs_config *cfg)
 		{"slow-us", required_argument, NULL, OPT_SLOW_US},
 		{"alert-us", required_argument, NULL, OPT_ALERT_US},
 		{"stacks", no_argument, NULL, OPT_STACKS},
+		{"self-stats", no_argument, NULL, OPT_SELF_STATS},
+		{"no-sched", no_argument, NULL, OPT_NO_SCHED},
 		{"interval", required_argument, NULL, 'i'},
 		{"duration", required_argument, NULL, 'd'},
 		{"tree", no_argument, NULL, 't'},
@@ -180,6 +193,12 @@ int parse_args(int argc, char **argv, struct obs_config *cfg)
 			break;
 		case OPT_STACKS:
 			cfg->stacks = true;
+			break;
+		case OPT_SELF_STATS:
+			cfg->self_stats = true;
+			break;
+		case OPT_NO_SCHED:
+			cfg->no_sched = true;
 			break;
 		case 'h':
 			usage(stdout, argv[0]);

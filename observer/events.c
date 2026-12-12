@@ -91,12 +91,20 @@ static void slow_syscall(struct targets *ts, const struct event *e, size_t size)
 	jw_u64("nr", e->slow.nr);
 	jw_i64("ret", e->slow.ret);
 	jw_dbl("duration_us", e->slow.duration_ns / 1e3, 1);
-	jw_dbl("blocked_us", e->slow.blocked_ns / 1e3, 1);
-	jw_dbl("runnable_us", e->slow.runnable_ns / 1e3, 1);
-	jw_u64("switches", e->slow.switches);
+	if (!ts->cfg->no_sched) {
+		jw_dbl("blocked_us", e->slow.blocked_ns / 1e3, 1);
+		jw_dbl("runnable_us", e->slow.runnable_ns / 1e3, 1);
+		jw_u64("switches", e->slow.switches);
+	}
 	if (nframes >= 0)
 		jw_stack("stack", se->frames, nframes);
 	jw_end();
+	if (ts->cfg->no_sched) {
+		pr_warn("PID %d TID %d (%s): %s took %.3f ms", e->ns_tgid,
+			e->ns_tid, e->comm, syscall_name(e->slow.nr),
+			e->slow.duration_ns / 1e6);
+		return;
+	}
 	pr_warn("PID %d TID %d (%s): %s took %.3f ms (blocked %.3f ms, "
 		"runnable %.3f ms, %u switches)",
 		e->ns_tgid, e->ns_tid, e->comm, syscall_name(e->slow.nr),

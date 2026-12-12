@@ -91,6 +91,7 @@ cc_binary(
         "obs.h",
         "observer.h",
         "output.c",
+        "selfstats.c",
         "syscalls.c",
         "targets.c",
         ":syscall_names_h",
