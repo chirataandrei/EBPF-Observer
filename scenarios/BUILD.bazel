@@ -1,0 +1,31 @@
+load("@rules_cc//cc:defs.bzl", "cc_binary")
+
+# A configurable copy of market-data (SC_* environment variables, see
+# shared-libs/scenario.h): bursts, a slow consumer, several consumers.
+
+VARIANTS = {
+    "sc-shm": "shm",
+    "sc-unix": "unix-sock",
+}
+
+[
+    cc_binary(
+        name = "%s-%s" % (prefix, role),
+        srcs = [
+            "%s/%s.c" % (src_dir, role),
+            "%s/utils.h" % src_dir,
+            "shared-libs/helper.h",
+            "shared-libs/scenario.h",
+        ],
+        copts = [
+            "-Wall",
+            "-Wextra",
+        ],
+        linkopts = ["-pthread"],
+    )
+    for prefix, src_dir in VARIANTS.items()
+    for role in [
+        "producer",
+        "consumer",
+    ]
+]
