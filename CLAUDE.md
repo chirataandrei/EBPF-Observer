@@ -30,10 +30,14 @@ bazel build //observer                  # just the observer
 sudo ./bazel-bin/observer/observer [-i MS] [-d SEC] [-o FILE] [-t] [-v|-q] [-l LOG] PID [PID...]
 sudo ./bazel-bin/observer/observer [options] -- COMMAND [ARG...]   # observe from the first instruction
 # syscall details: --per-syscall K, --top N, --slow-us US, --alert-us US, --stacks
+# observer cost:   --self-stats (observer_stats lines), --no-sched (leave the scheduler programs out)
 scripts/symbolize.py OUT.json [--search PATH]   # resolve --stacks frames (build ID + offset) with addr2line
 ./run.sh <market-data|market-data-long|cpu-intensive|io-intensive> <shm|unix|net> [consumer|producer|both]
 scripts/run-all.sh [workload...]        # every ipc x role through run.sh
 scripts/summarize.py [results_dir]      # Markdown tables from results/*.json
+scripts/plot.py [results_dir] [-o plots]   # PNG charts in plots/ (needs python3-matplotlib)
+scripts/overhead.py [-n RUNS] [WORKLOAD:IPC...]   # workload time with/without the observer -> results/overhead/overhead.json
+scripts/compare-tools.py WORKLOAD IPC | -- CMD    # syscall counts and run time: observer vs strace -c, perf trace -s, bpftrace
 ```
 
 `run.sh` builds, starts the producer and then the consumer from the variant directory, attaches the observer to the chosen role (`both` = one file with both processes; extra observer options via `OBSERVER_ARGS`) and writes `results/<workload>-<ipc>-<role>.json`. The observer exits by itself once every observed process has exited.
@@ -70,9 +74,9 @@ How the observer is split (Phase 0 of `PLAN.md`, explained in `FAZA0.md`; schedu
   - programs: `raw_syscalls/sys_enter|sys_exit` tracepoints; `tp_btf/sched_process_fork|exit|exec` (thread/process lifecycle, `--tree` children); `iter/task` `dump_tasks`, run on demand to translate namespace PIDs into global tgids, find threads/descendants and give each existing thread its starting scheduler state and prior CPU time.
   - `sched.bpf.h` (included by `observer.bpf.c`): `tp_btf/sched_switch|sched_wakeup|sched_wakeup_new|sched_migrate_task`, keyed by the tid of the task the event is about (not current). They only look up `threads` (`oncpu_ns`, `offcpu_ns`, `runnable_ns` timestamps), never create entries. User space adds the time still in progress at each sample (`targets_add_inflight`), and `sample()` never lets a counter go backwards.
   - Filtering is a `targets` lookup on the global tgid. `ns_pid_of()` translates a `struct pid` into the observer's namespace (the observer may run in a container).
-- user side: `main.c` (load/attach, sampling loop on `CLOCK_MONOTONIC` deadlines, `ring_buffer__poll` between samples), `cli.c` (options), `log.c` (levels, `--log-file`, libbpf messages), `output.c` (JSON Lines writer `jw_*`, `meta` and `sample` lines), `targets.c` (target list, task scan, spawn), `events.c` (ring buffer events → JSON, slowest-syscall list, `latency_alert`), `syscalls.c` (`sc_stats` → per-interval `syscalls[]` rows, names), `obs.h` (declarations). Phase 2 is explained in `FAZA2.md`.
+- user side: `main.c` (load/attach, sampling loop on `CLOCK_MONOTONIC` deadlines, `ring_buffer__poll` between samples), `cli.c` (options), `log.c` (levels, `--log-file`, libbpf messages), `output.c` (JSON Lines writer `jw_*`, `meta` and `sample` lines), `targets.c` (target list, task scan, spawn), `events.c` (ring buffer events → JSON, slowest-syscall list, `latency_alert`), `syscalls.c` (`sc_stats` → per-interval `syscalls[]` rows, names), `selfstats.c` (`--self-stats`: `bpf_enable_stats(BPF_STATS_RUN_TIME)`, per-program `run_cnt`/`run_time_ns`, the observer's own CPU time from `getrusage`), `obs.h` (declarations). Phase 2 is explained in `FAZA2.md`, Phase 3 (plots, comparison with other tools, overhead) in `FAZA3.md`.
 
-Output (schema 2, JSON Lines): a `meta` line first, then per interval one `"event":"sample"` line per process (the TODO 1–6 keys unchanged, plus `comm`, `interval_ms`, the scheduler keys `cpu_time_ms` (cumulative), `cpu_percent`, `*context_switches`, `cpu_migrations`, `runnable_delay_*`, `off_cpu_*`, `syscalls[]`, `slowest_syscalls[]` and `dropped_events`), and individual `thread_start`, `thread_exit`, `process_start`, `process_exec`, `process_exit`, `latency_alert` lines.
+Output (schema 2, JSON Lines): a `meta` line first, then per interval one `"event":"sample"` line per process (the TODO 1–6 keys unchanged, plus `comm`, `interval_ms`, the scheduler keys `cpu_time_ms` (cumulative), `cpu_percent`, `*context_switches`, `cpu_migrations`, `runnable_delay_*`, `off_cpu_*`, `syscalls[]`, `slowest_syscalls[]` and `dropped_events`), and individual `thread_start`, `thread_exit`, `process_start`, `process_exec`, `process_exit`, `latency_alert` lines. With `--self-stats` every interval also gets an `observer_stats` line; with `--no-sched` the scheduler keys (and `blocked_us`/`runnable_us`/`switches`) are absent.
 
 When adding a metric: add `__u64` counters to `struct proc_stats` (snapshot values go in their own map), update them in BPF through the slot (`slot_stats()`), and print them in `print_sample()`; the user-side delta needs no change. Output keys should follow the names in `observer/README.md`. Large structs never go on the BPF stack (use a map value or `bpf_ringbuf_reserve`).
 

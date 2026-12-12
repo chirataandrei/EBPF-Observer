@@ -13,6 +13,7 @@ Punct de pornire pentru o sesiune nouă. Spune ce e gata, cum se lucrează în p
 | [FAZA0.md](FAZA0.md) | fundația: module, opțiuni, logging, mai multe procese, `threads`, ring buffer, `--tree`, modul spawn |
 | [FAZA1.md](FAZA1.md) | metricile de scheduler și validarea lor |
 | [FAZA2.md](FAZA2.md) | tabelul per syscall, syscall-urile lente, alertele, stivele, mediul arm64 |
+| [FAZA3.md](FAZA3.md) | graficele, comparația cu `bpftrace` (și `strace` / `perf` pe VM), overhead-ul observer-ului |
 | [CLAUDE.md](CLAUDE.md) | reguli, comenzi și arhitectura pe scurt (în engleză) |
 
 ## Stadiu
@@ -24,39 +25,45 @@ Punct de pornire pentru o sesiune nouă. Spune ce e gata, cum se lucrează în p
 | 0 fundație (0.1–0.10) | gata | `split observer user side into modules` … `run.sh both role, docs for Phase 0` |
 | 1 scheduler (1.1–1.6) | gata | `spin and sleeper test programs`, `scheduler metrics: …`, `scheduler validation script and summary table`, `docs for Phase 1` |
 | 2 syscall-uri (2.1–2.5) | gata | `per-syscall table, slowest syscalls …`, `symbolize script for user stacks`, `docs for Phase 2` |
-| 3 grafice, comparație cu alte unelte, overhead | următoarea | — |
-| 4 memorie și I/O | nefăcut | — |
+| 3 grafice, comparație cu alte unelte, overhead (3.1–3.3) | gata (coloanele `strace` / `perf` din 3.2 rămân pentru VM) | `observer self statistics …`, `overhead measurement script and results`, `comparison with strace, perf trace and bpftrace`, `plot script for results`, `docs for Phase 3` |
+| 4 memorie și I/O | următoarea | — |
 | 5 scenarii, metrici de aplicație | nefăcut | — |
 | 6 închidere (rezultate finale, VM-ul de curs, `REPORT.md` final) | nefăcut | — |
 
 Puncte din lista de bonus deja acoperite:
 - **mai multe procese / arbore de procese**, **logging pe niveluri**, **opțiuni CLI**, **ring buffer**, **thread lifecycle** (Faza 0);
 - **CPU time, context switches, runnable delay, off-CPU, migrații** (Faza 1);
-- **defalcare per syscall, top N lente, alerte cu dovezi, stive** (Faza 2).
+- **defalcare per syscall, top N lente, alerte cu dovezi, stive** (Faza 2);
+- **script de grafice, comparație cu alte unelte, overhead-ul observer-ului** (Faza 3).
 
 ## Ce face observer-ul acum
 
 ```console
 bazel build //...
 ./bazel-bin/observer/observer [-i MS] [-d SEC] [-o FILE] [-t] [-v|-q] [-l LOG] \
-    [--per-syscall K] [--top N] [--slow-us US] [--alert-us US] [--stacks] PID... [-- COMANDĂ ARG...]
+    [--per-syscall K] [--top N] [--slow-us US] [--alert-us US] [--stacks] \
+    [--self-stats] [--no-sched] PID... [-- COMANDĂ ARG...]
 ./run.sh <market-data|market-data-long|cpu-intensive|io-intensive> <shm|unix|net> [consumer|producer|both]
 OBSERVER_ARGS="-q --alert-us 1000" ./run.sh io-intensive net consumer
 scripts/run-all.sh [workload...]      # toate combinațiile ipc x rol
 scripts/summarize.py [results]        # tabele Markdown (syscall-uri, histograme, scheduler)
 scripts/validate-sched.py [SECUNDE]   # metricile de scheduler față de contabilitatea kernelului
 scripts/symbolize.py OUT.json [--search PATH]
+scripts/plot.py [results] [-o plots]  # grafice PNG (cere python3-matplotlib)
+scripts/compare-tools.py WORKLOAD IPC | -- CMD   # observer față de strace -c, perf trace -s, bpftrace
+scripts/overhead.py [-n RULĂRI] [WORKLOAD:IPC...]  # timp cu / fără observer -> results/overhead/overhead.json
 ```
 
 Ieșirea (schema 2, JSON Lines):
 - o linie `meta` (setările rulării);
 - pentru fiecare interval, câte o linie `sample` per proces, cu: cheile din enunț, `comm`, `interval_ms`, cheile de scheduler (`cpu_time_ms` cumulativ, `cpu_percent`, `*context_switches`, `cpu_migrations`, `runnable_delay_*`, `off_cpu_*`), `syscalls[]`, `slowest_syscalls[]` și `dropped_events`;
-- evenimente individuale: `thread_start`, `thread_exit`, `process_start`, `process_exec`, `process_exit`, `latency_alert`.
+- evenimente individuale: `thread_start`, `thread_exit`, `process_start`, `process_exec`, `process_exit`, `latency_alert`;
+- cu `--self-stats`, o linie `observer_stats` pe interval (rulări și timp per program BPF, CPU-ul observer-ului). Cu `--no-sched`, cheile de scheduler lipsesc.
 
 Fișiere principale:
 - `observer/observer.h`: structurile comune;
 - `observer.bpf.c` cu fragmentele `sched.bpf.h` și `syscall.bpf.h`;
-- user space: `main.c`, `cli.c`, `log.c`, `output.c`, `targets.c`, `events.c`, `syscalls.c`, `obs.h`;
+- user space: `main.c`, `cli.c`, `log.c`, `output.c`, `targets.c`, `events.c`, `syscalls.c`, `selfstats.c`, `obs.h`;
 - `syscall_names.awk`, care generează tabelul de nume la build.
 
 Teste cu comportament cunoscut, în `testloads/`:
@@ -79,11 +86,12 @@ Teste cu comportament cunoscut, în `testloads/`:
 
 - **Containerul nu e o mașină obișnuită.** E un container Docker x86_64 pe un Mac Apple Silicon: programele rulează prin **Rosetta**, pe un kernel **arm64** (`7.0.14-linuxkit`). `uname -m` spune `x86_64`, dar `vmlinux.h` are `struct user_pt_regs`, iar syscall-urile ajung în kernel cu numerele de arm64 (`clock_nanosleep` = 115, `read` = 63).
   - Arhitectura kernelului se ia din `vmlinux.h`, niciodată din `uname -m`. `observer/BUILD.bazel` face deja asta (`KERNEL_ARCH`, `SYSCALL_HDR`).
-- **Unelte care nu merg:** `strace` nu vede syscall-uri, `perf` din container nu se potrivește cu kernelul, iar `sched_process_exec` apare de două ori la fiecare exec. Validarea se face cu programe cu număr cunoscut (`dd bs=1 count=N`, `testloads/`) și cu `/proc/thread-self` citit de teste. Comparațiile cu `strace`/`perf`/`bpftrace` (pasul 3.2) se fac pe VM-ul de curs.
+- **Unelte care nu merg:** `strace` nu vede syscall-uri, `perf` din container nu se potrivește cu kernelul, iar `sched_process_exec` apare de două ori la fiecare exec. Validarea se face cu programe cu număr cunoscut (`dd bs=1 count=N`, `testloads/`) și cu `/proc/thread-self` citit de teste.
+- **`bpftrace` merge,** dar `pid` din `bpftrace` e PID-ul global, nu cel din namespace-ul containerului: filtrarea se face după `comm` (așa face `scripts/compare-tools.py`). Coloanele `strace` / `perf` ale comparației se completează pe VM-ul de curs.
 - **Stivele binarelor x86 de aici au un singur cadru** (codul tradus de Rosetta). Mecanismul a fost verificat cu un binar arm64 nativ, static, fără libc: `clang --target=aarch64-linux-gnu -nostdlib -static -fno-omit-frame-pointer -fuse-ld=/usr/lib/llvm-18/bin/ld.lld -Wl,--build-id`.
 - **`llvm-addr2line` pornește în ~10 s;** `addr2line` din binutils e instant și înțelege arm64.
 - **Sistemul:** se rulează ca root, fără binarul `sudo`, într-un namespace de PID propriu. 10 CPU-uri.
-- **Pachete instalate de noi:** `clang-format`, `lld-18`. Lipsesc `bpftrace`, `stress-ng` și `python3-matplotlib` (se instalează când e nevoie, în Fazele 3 și 5).
+- **Pachete instalate de noi:** `clang-format`, `lld-18`, `python3-matplotlib`, `bpftrace`. Lipsește `stress-ng` (se instalează în Faza 5).
 - **Ținta reală e VM-ul de curs** (Ubuntu 26.04, posibil arm64). Pasul 6.3 rulează totul acolo.
 
 ## Lucruri deschise
@@ -96,23 +104,20 @@ Teste cu comportament cunoscut, în `testloads/`:
 - **`io-intensive` net producer are 0 syscall-uri în rezultate.** `run.sh` atașează observer-ul după ce producer-ul își trimisese deja datele. Soluția e modul spawn (`observer -- ...`) sau o notă în raport.
 - **Mai rulează o buclă rămasă dintr-o sesiune veche:** PID 2879, `while :; do cat /etc/hostname …`, care ține un CPU ocupat. Merită oprită înainte de măsurători de overhead sau de scheduler.
 - **Ridicarea automată a pragului** de syscall-uri lente a fost testată doar oprind observer-ul cu `SIGSTOP` (fără asta, ring buffer-ul nu se umple aici).
-- **Costul pe sistem al programelor `sched_switch` și `sys_exit`** nu e măsurat: e pasul 3.3.
+- **Overhead-ul e măsurat doar aici, cu 5 rulări:** pe VM-ul de curs se reface cu `scripts/overhead.py` (pentru `io-intensive`, cu `-n 15`: zgomotul discului e mai mare decât efectul). Tot acolo: `sudo scripts/compare-tools.py market-data-long unix` pentru coloanele `strace` și `perf`.
+- **`plots/` e generat din `results/` de acum,** deci se regenerează odată cu ele la pasul 6.1 (`scripts/plot.py`).
 
 ## Ce urmează
 
 Ordinea din [PLAN.md](PLAN.md):
 
-1. **Faza 3:**
-   - 3.1 `scripts/plot.py` (cere `python3-matplotlib`), grafice în `plots/`;
-   - 3.2 comparația cu `strace -c` / `perf trace` / `bpftrace`: aici nu se poate, se pregătește scriptul și se rulează pe VM;
-   - 3.3 overhead: `scripts/overhead.sh` (rulări cu și fără observer) și `--self-stats` (`bpf_enable_stats(BPF_STATS_RUN_TIME)`, `run_time_ns` / `run_cnt` per program, linie `observer_stats`).
-2. **Faza 4:**
+1. **Faza 4:**
    - 4.1 page faults: `fentry`/`fexit` pe `handle_mm_fault`; tracepoint-urile `exceptions:page_fault_*` lipsesc aici;
    - 4.2 RSS: `kmem:rss_stat`;
    - 4.3 bytes și operații de I/O: clasa syscall-ului vine din user space, deci la arm64 atenție la numere: se folosesc numele din `syscall_names.h`;
    - 4.4 I/O per fd;
    - 4.5 latența block I/O.
-3. **Faza 5:** scenarii (`stress-ng`, cgroup `cpu.max`), workload `scenarios/`, uprobes.
-4. **P.2 și Faza 6:** rezultatele finale, `REPORT.md` (analiza obligatorie + secțiunile din `FAZA*.md`), rularea pe VM-ul de curs.
+2. **Faza 5:** scenarii (`stress-ng`, cgroup `cpu.max`), workload `scenarios/`, uprobes.
+3. **P.2 și Faza 6:** rezultatele finale, `REPORT.md` (analiza obligatorie + secțiunile din `FAZA*.md`), rularea pe VM-ul de curs.
 
 Pentru numerele de syscall din BPF (de exemplu clasificarea I/O din 4.3) se folosește tabelul generat (`syscall_names.h`), după nume, nu `SYS_*` din header-ele userland-ului: acestea ar da numerele de x86_64, greșite pe acest kernel.
