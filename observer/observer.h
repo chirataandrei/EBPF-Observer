@@ -4,6 +4,8 @@
 
 /* Processes observed at once (command line PIDs and their children). */
 #define MAX_TARGETS 64
+/* Threads of all observed processes together. */
+#define MAX_THREADS 16384
 
 /* syscall_duration_histogram: <10us, <100us, <1ms, <10ms, >=10ms */
 #define SYSCALL_HIST_BUCKETS 5
@@ -50,6 +52,23 @@ struct target_info {
 	/* PID as seen in the observer's PID namespace (what JSON shows). */
 	__u32 ns_tgid;
 	__u32 flags;
+	__u32 _pad;
+};
+
+/*
+ * Per-thread state, keyed by the global tid. Entries exist only for
+ * threads of observed processes: created by user space for the threads
+ * found at startup, by sys_enter for any thread it has not seen yet, and
+ * removed when the thread exits.
+ */
+struct thread_state {
+	__u32 tgid;
+	/* Stats slot of the process, so hot paths need a single lookup. */
+	__u32 slot;
+	/* Entry time of the syscall in progress, 0 if none. */
+	__u64 sc_enter_ns;
+	/* Number of the syscall in progress. */
+	__u32 sc_nr;
 	__u32 _pad;
 };
 

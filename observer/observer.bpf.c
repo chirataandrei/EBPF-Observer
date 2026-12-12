@@ -22,13 +22,13 @@ struct {
 	__type(value, struct target_info);
 } targets SEC(".maps");
 
-/* Syscall entry time per thread */
+/* Threads of the observed processes: global tid -> state. */
 struct {
 	__uint(type, BPF_MAP_TYPE_HASH);
-	__uint(max_entries, 16384);
-	__type(key, __u64);   /* pid_tgid */
-	__type(value, __u64); /* entry time, ns */
-} syscall_start SEC(".maps");
+	__uint(max_entries, MAX_THREADS);
+	__type(key, __u32);
+	__type(value, struct thread_state);
+} threads SEC(".maps");
 
 /* Cumulative counters, one slot per target. */
 struct {
@@ -100,24 +100,47 @@ static __always_inline __u32 lat_bucket(__u64 ns)
 	return LAT_BUCKETS - 1;
 }
 
+/*
+ * State of the current thread, created on first sight. Called only for
+ * threads of observed processes.
+ */
+static __always_inline struct thread_state *
+get_thread(__u32 tid, __u32 tgid, const struct target_info *t)
+{
+	struct thread_state *st, init = {};
+
+	st = bpf_map_lookup_elem(&threads, &tid);
+	if (st)
+		return st;
+
+	init.tgid = tgid;
+	init.slot = t->slot;
+	bpf_map_update_elem(&threads, &tid, &init, BPF_NOEXIST);
+	return bpf_map_lookup_elem(&threads, &tid);
+}
+
 SEC("tracepoint/raw_syscalls/sys_enter")
-int on_sys_enter(void *ctx)
+int on_sys_enter(struct trace_event_raw_sys_enter *ctx)
 {
 	__u64 pid_tgid = bpf_get_current_pid_tgid();
+	struct thread_state *st;
 	struct target_info *t;
 	struct proc_stats *s;
-	__u64 ts;
 
+	/* Cheapest filter first: most syscalls belong to other processes. */
 	t = lookup_target(pid_tgid >> 32);
 	if (!t)
 		return 0;
 
-	ts = bpf_ktime_get_ns();
-	if (bpf_map_update_elem(&syscall_start, &pid_tgid, &ts, BPF_ANY)) {
+	st = get_thread((__u32)pid_tgid, pid_tgid >> 32, t);
+	if (!st) {
 		s = slot_stats(t->slot);
 		if (s)
 			s->start_failures++;
+		return 0;
 	}
+	st->sc_nr = ctx->id;
+	st->sc_enter_ns = bpf_ktime_get_ns();
 	return 0;
 }
 
@@ -125,9 +148,10 @@ SEC("tracepoint/raw_syscalls/sys_exit")
 int on_sys_exit(struct trace_event_raw_sys_exit *ctx)
 {
 	__u64 pid_tgid = bpf_get_current_pid_tgid();
+	__u32 tid = (__u32)pid_tgid;
+	struct thread_state *st;
 	struct target_info *t;
 	struct proc_stats *s;
-	__u64 *start;
 	__u64 now;
 
 	t = lookup_target(pid_tgid >> 32);
@@ -139,14 +163,15 @@ int on_sys_exit(struct trace_event_raw_sys_exit *ctx)
 	if (!s)
 		return 0;
 
-	start = bpf_map_lookup_elem(&syscall_start, &pid_tgid);
-	if (!start) {
+	st = bpf_map_lookup_elem(&threads, &tid);
+	if (!st || !st->sc_enter_ns) {
+		/* Entered before we attached (or the entry was not stored). */
 		s->unmatched_exits++;
 		return 0;
 	}
 
-	s->syscall_hist[duration_bucket(now - *start)]++;
-	bpf_map_delete_elem(&syscall_start, &pid_tgid);
+	s->syscall_hist[duration_bucket(now - st->sc_enter_ns)]++;
+	st->sc_enter_ns = 0;
 
 	if (ctx->ret < 0)
 		s->syscall_errors++;
@@ -157,10 +182,9 @@ int on_sys_exit(struct trace_event_raw_sys_exit *ctx)
 SEC("tracepoint/sched/sched_process_exit")
 int on_thread_exit(void *ctx)
 {
-	__u64 pid_tgid = bpf_get_current_pid_tgid();
+	__u32 tid = (__u32)bpf_get_current_pid_tgid();
 
-	if (lookup_target(pid_tgid >> 32))
-		bpf_map_delete_elem(&syscall_start, &pid_tgid);
+	bpf_map_delete_elem(&threads, &tid);
 	return 0;
 }
 

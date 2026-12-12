@@ -125,6 +125,35 @@ struct target *target_add(struct targets *ts, __u32 tgid, pid_t pid,
 }
 
 /*
+ * Create the threads map entries of the targets' existing threads. Not
+ * strictly needed for syscalls (sys_enter creates missing entries), but
+ * a thread that never makes a syscall would otherwise stay unknown.
+ */
+static void add_threads(struct targets *ts, const struct task_rec *recs,
+			size_t n)
+{
+	struct thread_state st;
+	const struct target *t;
+	size_t j;
+	int added = 0;
+
+	for (j = 0; j < n; j++) {
+		t = target_find(ts, recs[j].tgid);
+		if (!t)
+			continue;
+		memset(&st, 0, sizeof(st));
+		st.tgid = t->tgid;
+		st.slot = t->slot;
+		/* NOEXIST: sys_enter may have created it already. */
+		if (!bpf_map__update_elem(ts->skel->maps.threads, &recs[j].tid,
+					  sizeof(recs[j].tid), &st, sizeof(st),
+					  BPF_NOEXIST))
+			added++;
+	}
+	pr_debug("added %d existing threads", added);
+}
+
+/*
  * Resolve the command line PIDs and register them. Fails if any of them
  * does not name a process: silently observing nothing helps nobody.
  */
@@ -167,6 +196,8 @@ int targets_init(struct targets *ts, struct observer_bpf *skel,
 		}
 	}
 
+	if (!err)
+		add_threads(ts, recs, n);
 	free(recs);
 	return err;
 }
