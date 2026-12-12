@@ -7,3 +7,6 @@ bazel-*
 
 # generated test input for market-data-long
 market-data-long/updates.txt
+
+# written by the io-intensive consumers
+io-intensive/*/updates.log

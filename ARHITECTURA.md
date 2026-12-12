@@ -1,5 +1,7 @@
 # Arhitectura proiectului eBPF Observer
 
+> Secțiunea 4 descrie observer-ul de după TODO 1–6. Faza 0 a bonusului (mai multe procese, map-ul `threads`, ring buffer, opțiuni CLI, logging, modul spawn) a schimbat map-urile și împărțirea pe fișiere: vezi [FAZA0.md](FAZA0.md).
+
 Acest document explică cum sunt organizate piesele proiectului, cum comunică între ele și ce se întâmplă, pas cu pas, de la `bazel build` până la linia JSON din `results/`.
 
 ---
@@ -352,6 +354,8 @@ Observer-ul se atașează **după** ce consumer-ul a pornit, deci primele syscal
 ---
 
 ## 7. Puncte de extensie (bonus)
+
+> Primele două puncte de mai jos (mai multe procese, ring buffer) sunt implementate în Faza 0, iar „metrică nouă” se face acum altfel (fără `stats_add`/`stats_sub`): vezi [FAZA0.md](FAZA0.md#cum-se-adaugă-o-metrică-nouă).
 
 Arhitectura e gândită să crească pe aceleași axe:
 

@@ -25,11 +25,14 @@ Linux only. Needs root to load BPF, a kernel with BTF (`/sys/kernel/btf/vmlinux`
 ```console
 bazel build //...                       # everything
 bazel build //observer                  # just the observer
-sudo ./bazel-bin/observer/observer <PID>
-./run.sh <market-data|cpu-intensive|io-intensive> <shm|unix|net> [consumer|producer]
+sudo ./bazel-bin/observer/observer [-i MS] [-d SEC] [-o FILE] [-t] [-v|-q] [-l LOG] PID [PID...]
+sudo ./bazel-bin/observer/observer [options] -- COMMAND [ARG...]   # observe from the first instruction
+./run.sh <market-data|market-data-long|cpu-intensive|io-intensive> <shm|unix|net> [consumer|producer|both]
+scripts/run-all.sh [workload...]        # every ipc x role through run.sh
+scripts/summarize.py [results_dir]      # Markdown tables from results/*.json
 ```
 
-`run.sh` builds, starts the producer and then the consumer from the variant directory, attaches the observer to the chosen role and writes `results/<workload>-<ipc>-<role>.json`.
+`run.sh` builds, starts the producer and then the consumer from the variant directory, attaches the observer to the chosen role (`both` = one file with both processes; extra observer options via `OBSERVER_ARGS`) and writes `results/<workload>-<ipc>-<role>.json`. The observer exits by itself once every observed process has exited.
 
 When running by hand, the **producer must start first**, and the binaries must run with the variant directory as cwd (input files like `updates.txt` are opened by relative path):
 
@@ -39,7 +42,7 @@ cd market-data/shm && ../../bazel-bin/market-data/md-shm-producer & ../../bazel-
 
 Binary names: `md-*`, `cpuint-*` and `io-*` combined with `{shm,unix,net}-{producer,consumer}`. `io-intensive` also has `net-iovec-{producer,consumer}`, which `run.sh` does not cover.
 
-There are no tests and no automatic checker. To check your work, build, run against a workload and look at the JSON. Format C code with the per-directory `.clang-format` (Linux kernel style: tabs, 8 wide, 80 columns).
+There are no tests and no automatic checker. To check your work, build, run against a workload and look at the JSON. `testloads/` holds small programs with known behaviour for that (`threads`: K short-lived threads per second). Format C code with the per-directory `.clang-format` (Linux kernel style: tabs, 8 wide, 80 columns).
 
 ## Architecture
 
@@ -50,15 +53,21 @@ The observer (`observer/`) and the `example/` syscall counter share the same bui
 3. `bpftool gen skeleton` → `*.skel.h`, which `main.c` includes (`observer_bpf__open/load/attach/destroy`).
 4. `main.c` is linked with `-lbpf`.
 
+The observer's BPF compile adds `-mcpu=v3` (atomic fetch-add) and `-D__TARGET_ARCH_<arch>` from `uname -m`; any `observer/*.bpf.h` fragment is a dependency of the BPF object.
+
 The path is extended with `/usr/sbin`, and the `BPFTOOL` env var can override the bpftool binary.
 
-How the observer is split:
-- `observer.h`: types shared by kernel and user side (`struct syscall_stats`, `SYSCALL_HIST_BUCKETS`). The kernel side gets `__u64` from `vmlinux.h` and the user side from `<linux/types.h>`.
-- `observer.bpf.c`: tracepoint programs on `raw_syscalls/sys_enter`, `raw_syscalls/sys_exit` and `sched/sched_process_exit`. They filter by `const volatile target_tgid`, which user space sets through `skel->rodata` before load.
-  - `syscall_start`: HASH map from `pid_tgid` to the entry timestamp.
-  - `stats`: single-key `PERCPU_ARRAY` of `struct syscall_stats`, holding cumulative counters.
-- `main.c`: every second it sums the per-CPU `stats` values, subtracts the previous sample and prints the delta as JSON. The kernel counters are cumulative, so interval values come from user-space deltas.
+How the observer is split (Phase 0 of `PLAN.md`, explained in `FAZA0.md`):
+- `observer.h`: types shared by kernel and user side: `struct proc_stats` (cumulative per-process counters, **only `__u64` counters**, added/subtracted word by word), `struct target_info`, `struct thread_state`, `struct event` (ring buffer record), `struct task_rec` (task iterator record), `SYSCALL_HIST_BUCKETS`, `LAT_BUCKETS`, `MAX_TARGETS`. The kernel side gets `__u64` from `vmlinux.h` and the user side from `<linux/types.h>`.
+- `observer.bpf.c`:
+  - maps: `targets` (HASH, global tgid → slot, namespace PID, flags), `stats` (`PERCPU_ARRAY`, one `struct proc_stats` per slot; slots are never reused), `threads` (HASH, global tid → `struct thread_state`), `events` (`RINGBUF`).
+  - `.rodata` `pidns_ino` (observer's PID namespace), `.bss` `next_slot` (shared slot allocator, atomic on both sides), `spawn_parent`/`spawn_flags` (spawn mode).
+  - programs: `raw_syscalls/sys_enter|sys_exit` tracepoints; `tp_btf/sched_process_fork|exit|exec` (thread/process lifecycle, `--tree` children); `iter/task` `dump_tasks`, run on demand to translate namespace PIDs into global tgids and find threads/descendants.
+  - Filtering is a `targets` lookup on the global tgid. `ns_pid_of()` translates a `struct pid` into the observer's namespace (the observer may run in a container).
+- user side: `main.c` (load/attach, sampling loop on `CLOCK_MONOTONIC` deadlines, `ring_buffer__poll` between samples), `cli.c` (options), `log.c` (levels, `--log-file`, libbpf messages), `output.c` (JSON Lines writer `jw_*`, `meta` and `sample` lines), `targets.c` (target list, task scan, spawn), `events.c` (ring buffer events → JSON), `obs.h` (declarations).
 
-The core task is the `TODO 1–6` markers in `observer.bpf.c` and `main.c`. When adding a metric, extend the struct in `observer.h`, the BPF programs, `stats_add`/`stats_sub` and `print_sample` together. Output keys should follow the names in `observer/README.md`.
+Output (schema 2, JSON Lines): a `meta` line first, then per interval one `"event":"sample"` line per process (the TODO 1–6 keys unchanged, plus `comm`, `interval_ms`, `dropped_events`), and individual `thread_start`, `thread_exit`, `process_start`, `process_exec`, `process_exit` lines.
+
+When adding a metric: add `__u64` counters to `struct proc_stats` (snapshot values go in their own map), update them in BPF through the slot (`slot_stats()`), and print them in `print_sample()`; the user-side delta needs no change. Output keys should follow the names in `observer/README.md`. Large structs never go on the BPF stack (use a map value or `bpf_ringbuf_reserve`).
 
 Workloads: each `<workload>/<variant>/` has `producer.c`, `consumer.c` and `include/utils.h`. Shared helpers are in `<workload>/shared-libs/helper.h`. The `shm` variants use a circular buffer in POSIX shared memory with synchronization primitives.

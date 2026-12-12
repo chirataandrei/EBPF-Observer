@@ -2,13 +2,14 @@
 # Usage: ./run.sh <workload> <ipc> [role]
 #   workload: market-data | market-data-long | cpu-intensive | io-intensive
 #   ipc:      shm | unix | net
-#   role:     consumer (default) | producer
+#   role:     consumer (default) | producer | both
+# Env:        OBSERVER_ARGS: extra observer options, e.g. "-i 200 -v"
 # Output:     results/<workload>-<ipc>-<role>.json (one JSON object per line)
 
 set -euo pipefail
 
 usage() {
-	echo "Usage: $0 <market-data|market-data-long|cpu-intensive|io-intensive> <shm|unix|net> [consumer|producer]" >&2
+	echo "Usage: $0 <market-data|market-data-long|cpu-intensive|io-intensive> <shm|unix|net> [consumer|producer|both]" >&2
 	exit 1
 }
 
@@ -33,7 +34,7 @@ net) dir=net-sock ;;
 esac
 
 case $role in
-consumer | producer) ;;
+consumer | producer | both) ;;
 *) usage ;;
 esac
 
@@ -71,14 +72,19 @@ sleep 0.5
 consumer=$!
 pids+=("$consumer")
 
-target=$producer
-[ "$role" = consumer ] && target=$consumer
+case $role in
+consumer) targets=("$consumer") ;;
+producer) targets=("$producer") ;;
+both) targets=("$producer" "$consumer") ;;
+esac
 
-$sudo "$bin/observer/observer" "$target" >"$out" &
+# The observer stops by itself once every target has exited.
+# shellcheck disable=SC2086 # OBSERVER_ARGS is a list of options
+$sudo "$bin/observer/observer" ${OBSERVER_ARGS:-} "${targets[@]}" >"$out" &
 pids+=("$!")
 
 wait "$consumer" "$producer" || true
 # Let the observer emit the last interval.
 sleep 1.5
 
-echo "Observer output: $out ($(wc -l <"$out") samples)"
+echo "Observer output: $out ($(grep -c '"event":"sample"' "$out" || true) samples)"
