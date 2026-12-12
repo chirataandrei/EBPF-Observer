@@ -189,12 +189,19 @@ static int add_descendants(struct targets *ts, const struct task_rec *recs,
  * Create the threads map entries of the targets' existing threads. Not
  * strictly needed for syscalls (sys_enter creates missing entries), but
  * a thread that never makes a syscall would otherwise stay unknown.
+ *
+ * The scheduler state each thread starts with comes from the scan: a
+ * thread on a CPU has its slice counted from now, any other one is off
+ * the CPU from now (runnable or blocked). Observation starts now, so
+ * nothing from before is counted. The CPU time the process used before
+ * becomes its base_cpu_ns, which keeps cpu_time_ms cumulative.
  */
 static void add_threads(struct targets *ts, const struct task_rec *recs,
 			size_t n)
 {
 	struct thread_state st;
-	const struct target *t;
+	struct target *t;
+	__u64 now = now_ns();
 	size_t j;
 	int added = 0;
 
@@ -202,9 +209,20 @@ static void add_threads(struct targets *ts, const struct task_rec *recs,
 		t = target_find(ts, recs[j].tgid);
 		if (!t)
 			continue;
+		t->base_cpu_ns += recs[j].cpu_ns;
+		if (recs[j].tid == recs[j].tgid)
+			t->base_cpu_ns += recs[j].dead_cpu_ns;
+
 		memset(&st, 0, sizeof(st));
 		st.tgid = t->tgid;
 		st.slot = t->slot;
+		if (recs[j].flags & TASK_REC_ON_CPU) {
+			st.oncpu_ns = now;
+		} else {
+			st.offcpu_ns = now;
+			if (recs[j].flags & TASK_REC_RUNNABLE)
+				st.runnable_ns = now;
+		}
 		/* NOEXIST: sys_enter may have created it already. */
 		if (!bpf_map__update_elem(ts->skel->maps.threads, &recs[j].tid,
 					  sizeof(recs[j].tid), &st, sizeof(st),
@@ -299,6 +317,67 @@ int target_read(struct targets *ts, const struct target *t,
 			sum[i] += w[i];
 	}
 	return 0;
+}
+
+static struct proc_stats *slot_totals(struct targets *ts,
+				      struct proc_stats *totals, __u32 slot)
+{
+	int i;
+
+	for (i = 0; i < ts->n; i++)
+		if (ts->list[i].slot == slot)
+			return &totals[i];
+	return NULL;
+}
+
+/*
+ * The kernel credits a slice or a wait only when it ends. A thread that
+ * spins for seconds without being switched out, or sleeps for seconds,
+ * would show nothing and then everything at once. Add what is still in
+ * progress, from the timestamps in the threads map, to totals (indexed
+ * like ts->list). The clock is the same as bpf_ktime_get_ns().
+ *
+ * now is taken before each lookup: a state seen in the entry was still
+ * going on at now, so the kernel will later credit at least as much as
+ * is estimated here, and the totals never go backwards.
+ */
+void targets_add_inflight(struct targets *ts, struct proc_stats *totals)
+{
+	struct bpf_map *threads = ts->skel->maps.threads;
+	struct thread_state st;
+	struct proc_stats *s;
+	__u32 key, next, *prev = NULL;
+	__u64 now, from;
+
+	while (!bpf_map__get_next_key(threads, prev, &next, sizeof(next))) {
+		key = next;
+		prev = &key;
+		now = now_ns();
+		if (bpf_map__lookup_elem(threads, &key, sizeof(key), &st,
+					 sizeof(st), 0))
+			continue;
+		s = slot_totals(ts, totals, st.slot);
+		if (!s)
+			continue;
+
+		if (st.oncpu_ns) {
+			if (now > st.oncpu_ns)
+				s->cpu_ns += now - st.oncpu_ns;
+			continue;
+		}
+		if (st.runnable_ns && now > st.runnable_ns)
+			s->runnable_delay_ns += now - st.runnable_ns;
+		if (st.offcpu_ns && now > st.offcpu_ns) {
+			s->offcpu_ns += now - st.offcpu_ns;
+			if (st.runnable_ns) {
+				from = st.runnable_ns > st.offcpu_ns
+					       ? st.runnable_ns
+					       : st.offcpu_ns;
+				if (now > from)
+					s->offcpu_runnable_ns += now - from;
+			}
+		}
+	}
 }
 
 /*

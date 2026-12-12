@@ -40,6 +40,8 @@ struct target {
 	char comm[OBS_COMM_LEN];
 	/* Saw process_exit: report one last sample, then forget it. */
 	bool exited;
+	/* CPU time it had used before we started observing it. */
+	__u64 base_cpu_ns;
 	/* Counters at the previous sample. */
 	struct proc_stats prev;
 };
@@ -85,10 +87,14 @@ struct target *target_track(struct targets *ts, __u32 tgid, pid_t pid,
 int target_read(struct targets *ts, const struct target *t,
 		struct proc_stats *percpu, int ncpus, struct proc_stats *total);
 void target_remove(struct targets *ts, struct target *t);
+void targets_add_inflight(struct targets *ts, struct proc_stats *totals);
 pid_t target_spawn(struct targets *ts, char **cmd, bool tree, bool hide_stdout);
 
 /* events.c */
 struct ring_buffer *events_open(struct targets *ts, int map_fd);
+
+/* main.c */
+__u64 now_ns(void);
 
 /* output.c: JSON Lines writer */
 #define SCHEMA_VERSION 2

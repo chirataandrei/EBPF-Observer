@@ -21,7 +21,7 @@ static void on_signal(int sign)
 	stopping = 1;
 }
 
-static __u64 now_ns(void)
+__u64 now_ns(void)
 {
 	struct timespec ts;
 
@@ -83,29 +83,44 @@ static void check_alive(struct targets *ts)
 static int sample(struct targets *ts, struct proc_stats *percpu, int ncpus,
 		  __u64 elapsed_ns)
 {
-	struct proc_stats cur, delta;
-	const __u64 *p;
-	__u64 *d;
+	static struct proc_stats cur[MAX_TARGETS];
+	struct proc_stats delta;
+	__u64 *c, *d, *p;
 	size_t w;
 	int i, err;
 
 	check_alive(ts);
 	for (i = 0; i < ts->n; i++) {
-		struct target *t = &ts->list[i];
-
-		err = target_read(ts, t, percpu, ncpus, &cur);
+		err = target_read(ts, &ts->list[i], percpu, ncpus, &cur[i]);
 		if (err) {
-			pr_err("failed to read stats of PID %d: %s", t->pid,
-			       strerror(-err));
+			pr_err("failed to read stats of PID %d: %s",
+			       ts->list[i].pid, strerror(-err));
 			return err;
 		}
-		/* Kernel counters are cumulative: report the difference. */
-		delta = cur;
+	}
+	/* After the counters, so nothing is counted twice. */
+	targets_add_inflight(ts, cur);
+
+	for (i = 0; i < ts->n; i++) {
+		struct target *t = &ts->list[i];
+
+		/*
+		 * Kernel counters are cumulative: report the difference. A
+		 * time still in progress was estimated at the previous
+		 * sample; if the kernel's figure has not caught up with that
+		 * estimate yet, report 0 and keep the estimate.
+		 */
+		c = (__u64 *)&cur[i];
 		d = (__u64 *)&delta;
-		p = (const __u64 *)&t->prev;
-		for (w = 0; w < PROC_STATS_WORDS; w++)
-			d[w] -= p[w];
-		t->prev = cur;
+		p = (__u64 *)&t->prev;
+		for (w = 0; w < PROC_STATS_WORDS; w++) {
+			if (c[w] >= p[w]) {
+				d[w] = c[w] - p[w];
+				p[w] = c[w];
+			} else {
+				d[w] = 0;
+			}
+		}
 		print_sample(t, elapsed_ns, &delta);
 	}
 	for (i = ts->n - 1; i >= 0; i--)

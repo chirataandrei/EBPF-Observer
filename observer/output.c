@@ -134,6 +134,11 @@ void jw_begin_event(const char *event)
 	jw_str("event", event);
 }
 
+static double ns_to_ms(__u64 ns)
+{
+	return ns / 1e6;
+}
+
 void print_meta(const struct obs_config *cfg, const struct targets *ts)
 {
 	static const __u64 syscall_bounds[] = {10, 100, 1000, 10000};
@@ -188,6 +193,29 @@ void print_sample(const struct target *t, __u64 elapsed_ns,
 	jw_u64("start_failures", s->start_failures);
 	jw_u64_array("syscall_duration_histogram", s->syscall_hist,
 		     SYSCALL_HIST_BUCKETS);
+
+	/* cpu_time_ms is cumulative: t->prev holds the running totals. */
+	jw_dbl("cpu_time_ms", ns_to_ms(t->base_cpu_ns + t->prev.cpu_ns), 3);
+	jw_dbl("cpu_percent", elapsed_ns ? 100.0 * s->cpu_ns / elapsed_ns : 0.0,
+	       1);
+	jw_u64("context_switches",
+	       s->voluntary_switches + s->involuntary_switches);
+	jw_u64("voluntary_context_switches", s->voluntary_switches);
+	jw_u64("involuntary_context_switches", s->involuntary_switches);
+	jw_u64("cpu_migrations", s->cpu_migrations);
+	jw_dbl("runnable_delay_ms", ns_to_ms(s->runnable_delay_ns), 3);
+	jw_u64_array("runnable_delay_histogram_us", s->runnable_hist,
+		     LAT_BUCKETS);
+	jw_dbl("off_cpu_time_ms", ns_to_ms(s->offcpu_ns), 3);
+	/* Clamped: the two parts are estimated a few ns apart. */
+	jw_dbl("off_cpu_blocked_ms",
+	       s->offcpu_ns > s->offcpu_runnable_ns
+		       ? ns_to_ms(s->offcpu_ns - s->offcpu_runnable_ns)
+		       : 0.0,
+	       3);
+	jw_dbl("off_cpu_runnable_ms", ns_to_ms(s->offcpu_runnable_ns), 3);
+	jw_u64_array("off_cpu_histogram_us", s->offcpu_hist, LAT_BUCKETS);
+
 	jw_u64("dropped_events", s->dropped_events);
 	jw_end();
 }

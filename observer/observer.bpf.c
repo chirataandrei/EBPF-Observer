@@ -123,7 +123,8 @@ static __always_inline __u32 lat_bucket(__u64 ns)
 
 /*
  * State of the current thread, created on first sight. Called only for
- * threads of observed processes.
+ * threads of observed processes. The thread is running, so its current
+ * slice is counted from now on.
  */
 static __always_inline struct thread_state *
 get_thread(__u32 tid, __u32 tgid, const struct target_info *t)
@@ -136,6 +137,7 @@ get_thread(__u32 tid, __u32 tgid, const struct target_info *t)
 
 	init.tgid = tgid;
 	init.slot = t->slot;
+	init.oncpu_ns = bpf_ktime_get_ns();
 	bpf_map_update_elem(&threads, &tid, &init, BPF_NOEXIST);
 	return bpf_map_lookup_elem(&threads, &tid);
 }
@@ -198,6 +200,8 @@ int on_sys_exit(struct trace_event_raw_sys_exit *ctx)
 		s->syscall_errors++;
 	return 0;
 }
+
+#include "sched.bpf.h"
 
 /*
  * Reserve an event about task and fill in the common header. On a full
@@ -320,9 +324,18 @@ int BPF_PROG(on_task_exit, struct task_struct *task)
 {
 	__u32 tgid = BPF_CORE_READ(task, tgid);
 	__u32 tid = BPF_CORE_READ(task, pid);
+	struct thread_state *st;
 	struct target_info *t;
+	struct proc_stats *s;
 	struct event *e;
 
+	/* Its last slice: the switch after this finds no entry. */
+	st = bpf_map_lookup_elem(&threads, &tid);
+	if (st) {
+		s = slot_stats(st->slot);
+		if (s)
+			end_oncpu(st, s, bpf_ktime_get_ns());
+	}
 	bpf_map_delete_elem(&threads, &tid);
 	t = lookup_target(tgid);
 	if (!t)
@@ -359,6 +372,18 @@ int BPF_PROG(on_exec, struct task_struct *task)
 	return 0;
 }
 
+/* task_struct before 5.14 named its state field differently. */
+struct task_struct___pre514 {
+	long state;
+} __attribute__((preserve_access_index));
+
+static __always_inline long task_state(struct task_struct *task)
+{
+	if (bpf_core_field_exists(task->__state))
+		return BPF_CORE_READ(task, __state);
+	return BPF_CORE_READ((struct task_struct___pre514 *)task, state);
+}
+
 /*
  * Task iterator, run on demand from user space: one struct task_rec per
  * task (thread) in the system. User space uses it to translate the PIDs
@@ -380,7 +405,14 @@ int dump_tasks(struct bpf_iter__task *ctx)
 	rec.ns_tgid = ns_pid_of(BPF_CORE_READ(task, group_leader, thread_pid));
 	rec.ppid = BPF_CORE_READ(task, real_parent, tgid);
 	rec.start_ns = BPF_CORE_READ(task, start_time);
+	rec.cpu_ns = BPF_CORE_READ(task, se.sum_exec_runtime);
+	rec.dead_cpu_ns = BPF_CORE_READ(task, signal, sum_sched_runtime);
 	BPF_CORE_READ_STR_INTO(&rec.comm, task, comm);
+	/* So the scheduler metrics know where each thread starts from. */
+	if (bpf_core_field_exists(task->on_cpu) && BPF_CORE_READ(task, on_cpu))
+		rec.flags = TASK_REC_ON_CPU;
+	else if (task_state(task) == 0)
+		rec.flags = TASK_REC_RUNNABLE;
 
 	bpf_seq_write(ctx->meta->seq, &rec, sizeof(rec));
 	return 0;

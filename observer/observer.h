@@ -38,6 +38,23 @@ struct proc_stats {
 	/* Entry timestamps that could not be stored. */
 	__u64 start_failures;
 
+	/* Scheduler (sched_switch, sched_wakeup*, sched_migrate_task). */
+	/* Time on a CPU. */
+	__u64 cpu_ns;
+	/* Switched out to sleep or wait (the thread gave up the CPU). */
+	__u64 voluntary_switches;
+	/* Switched out while still runnable (preempted). */
+	__u64 involuntary_switches;
+	__u64 cpu_migrations;
+	/* Runnable but waiting for a CPU, and how long each wait was. */
+	__u64 runnable_delay_ns;
+	__u64 runnable_hist[LAT_BUCKETS];
+	/* Switched out until switched in again, and each period's length. */
+	__u64 offcpu_ns;
+	/* The part of offcpu_ns spent runnable; the rest was blocked. */
+	__u64 offcpu_runnable_ns;
+	__u64 offcpu_hist[LAT_BUCKETS];
+
 	/* Observer diagnostics. */
 	/* Events lost because the ring buffer was full. */
 	__u64 dropped_events;
@@ -81,6 +98,17 @@ struct thread_state {
 	/* Number of the syscall in progress. */
 	__u32 sc_nr;
 	__u32 _pad;
+	/*
+	 * Scheduler state, as timestamps; 0 means "not in that state" (or
+	 * not known yet). Exactly one of oncpu_ns and offcpu_ns is set once
+	 * the thread has been seen switching.
+	 */
+	/* Start of the current slice on a CPU. */
+	__u64 oncpu_ns;
+	/* Start of the current period off the CPU. */
+	__u64 offcpu_ns;
+	/* Became runnable (woken up or preempted) and waits for a CPU. */
+	__u64 runnable_ns;
 };
 
 /* Ring buffer size; a power of two multiple of the page size. */
@@ -125,6 +153,10 @@ struct event {
 	};
 };
 
+/* task_rec.flags: scheduler state when the task was scanned */
+#define TASK_REC_ON_CPU 1   /* running on a CPU */
+#define TASK_REC_RUNNABLE 2 /* not running, but waiting for a CPU */
+
 /* One record per task, written by the iter/task program. */
 struct task_rec {
 	/* Global (init namespace) IDs, used as map keys. */
@@ -135,9 +167,14 @@ struct task_rec {
 	__u32 ns_tid;
 	/* Global tgid of the parent process. */
 	__u32 ppid;
-	__u32 _pad;
+	/* TASK_REC_* */
+	__u32 flags;
 	/* CLOCK_MONOTONIC, like bpf_ktime_get_ns(). */
 	__u64 start_ns;
+	/* CPU time of this thread so far (se.sum_exec_runtime). */
+	__u64 cpu_ns;
+	/* CPU time of the process's threads that already exited. */
+	__u64 dead_cpu_ns;
 	char comm[OBS_COMM_LEN];
 };
 
