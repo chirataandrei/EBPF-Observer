@@ -9,6 +9,7 @@ Punct de pornire pentru o sesiune nouă. Spune ce e gata, cum se lucrează în p
 | [README.md](README.md) | enunțul temei: TODO 1–6, lista de bonus, punctaj |
 | [observer/README.md](observer/README.md) | definițiile metricilor de bonus și numele cheilor JSON |
 | [REPORT.md](REPORT.md) | **raportul final**: analiza cerută de enunț și câte o secțiune pe funcționalitate de bonus |
+| [REPORT.pdf](REPORT.pdf) | același raport, ca PDF cu imaginile incluse; se reface cu `scripts/report-pdf.sh` (cere `pandoc` și `weasyprint`) după orice schimbare în `REPORT.md` sau `plots/` |
 | [TODO1-6.md](TODO1-6.md), [ARHITECTURA.md](ARHITECTURA.md) | partea obligatorie; arhitectura de după TODO 1–6 și, în secțiunea 7, cea a observer-ului final |
 | [PLAN.md](PLAN.md) | planul complet al bonusului: fazele P, 0–6, pașii, prioritățile, riscurile |
 | [FAZA0.md](FAZA0.md) | fundația: module, opțiuni, logging, mai multe procese, `threads`, ring buffer, `--tree`, modul spawn |

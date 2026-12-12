@@ -1,6 +1,8 @@
 # Raport: eBPF Market Data Observer
 
-Raportul are trei părți: cum au fost obținute datele, analiza cerută de enunț (secțiunea 3) și câte o secțiune pentru fiecare funcționalitate din lista de bonus (secțiunile 4–9), cu ce face, cum a fost măsurată, un exemplu de ieșire și ce arată. Limitele cunoscute sunt la final.
+Raportul are trei părți: cum au fost obținute datele, analiza cerută de enunț (secțiunea 3) și câte o secțiune pentru fiecare funcționalitate din lista de bonus (secțiunile 4–9), cu ce face, cum a fost măsurată, un exemplu de ieșire și ce arată. Limitele cunoscute sunt în secțiunea 10, iar cum am lucrat, inclusiv cum am folosit un LLM, în secțiunea 12.
+
+Exemplele JSON sunt rupte pe mai multe rânduri ca să poată fi citite; în fișiere, fiecare obiect e pe o singură linie.
 
 ## Cuprins
 
@@ -18,6 +20,7 @@ Raportul are trei părți: cum au fost obținute datele, analiza cerută de enun
 9. [Scenarii și metrici de aplicație](#9-scenarii-și-metrici-de-aplicație)
 10. [Limite cunoscute](#10-limite-cunoscute)
 11. [Cum se reproduce]( #11-cum-se-reproduce)
+12. [Cum am lucrat](#12-cum-am-lucrat)
 
 ## 1. Rezumat
 
@@ -68,7 +71,7 @@ Tabelele din raport vin din `scripts/summarize.py results`, iar graficele din `s
 | Workload | Ce face | Mărime |
 |---|---|---|
 | `market-data` | producer-ul trimite actualizări `SIMBOL PREȚ`, consumer-ul le pune într-un hashmap | 100 de mesaje |
-| `market-data-long` | același cod, cu un fișier de intrare generat (`gen-updates.sh`); adăugat de mine, pentru că 100 de mesaje dau un singur eșantion | 3 000 001 mesaje în rulările din `results/` (vezi mai jos) |
+| `market-data-long` | același cod, cu un fișier de intrare generat (`gen-updates.sh`); adăugat de noi, pentru că 100 de mesaje dau un singur eșantion | 3 000 001 mesaje în rulările din `results/` (vezi mai jos) |
 | `cpu-intensive` | producer-ul calculează valori (Collatz), consumer-ul calculează din nou pe fiecare | 10 000 de valori × 3000 de pași (`unix`, `net`); 50 000 × 5000 (`shm`) |
 | `io-intensive` | ca `market-data`, dar consumer-ul scrie fiecare actualizare într-un fișier și face `fsync` | 10 000 de mesaje |
 
@@ -128,6 +131,10 @@ Din ce sunt făcute cifrele, după tabelul per syscall (`syscalls[]`, secțiunea
 - **`cpu-intensive`: `net` face 10 136, iar `unix` doar 145.** Varianta `net` trimite fiecare valoare separat (10 000 de `sendto` de câte 4 bytes), pe când varianta `unix` le trimite pe toate la final, cu `writev` pe câte 1024 de valori (10 apeluri). Același socket, de 1000 de ori mai puține syscall-uri, prin gruparea mesajelor. `shm` nu face niciunul: consumer-ul verifică în buclă dacă a apărut o valoare nouă, fără să adoarmă vreodată (secțiunea 3.2).
 - **`io-intensive`: producer-ul `shm` face de două ori mai multe syscall-uri decât cei cu socket** (20 036 față de 10 239). Consumer-ul e lent (un `fsync` pe mesaj), deci buffer-ul partajat e mereu plin: pentru fiecare mesaj producer-ul adoarme până se eliberează un loc (`futex` de așteptare) și apoi își trezește consumer-ul (`futex` de trezire). La socket, același producer face un singur `sendto` pe mesaj și doarme în el când buffer-ul socket-ului e plin. Deci `shm` e ieftin în syscall-uri doar cât timp procesele nu trebuie să se aștepte unul pe altul.
 
+![Syscall-urile cpu-intensive](plots/syscalls-cpu-intensive.png)
+
+În grafic se vede primul caz: la `net`, 10 000 de `recvfrom` și `sendto`; la `unix`, 10 `readv` și 10 `writev`; la `shm`, doar apelurile de la încărcarea programului.
+
 La consumer-ul `io-intensive`, IPC-ul aproape nu mai contează: 20 067 din cele ~30 200 de apeluri sunt `write` și `fsync`, la fel pentru toate cele trei variante.
 
 ### 3.2 De ce se comportă `shm` altfel decât socket-urile?
@@ -151,9 +158,13 @@ Pentru că la `shm` datele nu trec prin kernel. Producer-ul scrie mesajul direct
 - **O treime din apeluri se întorc cu eroare, iar asta nu e o defecțiune.** 346 627 din cele 346 631 de `syscall_errors` sunt `futex`: valoarea s-a schimbat între verificarea din user space și intrarea în kernel, deci nu mai e nimic de așteptat și apelul se întoarce imediat (`EAGAIN`). La socket-uri sunt 4 erori pe toată rularea, toate de la pornire.
 - **Mai puține syscall-uri, dar de 10–14 ori mai multe comutări de context.** Un `recvfrom` găsește de obicei date și se întoarce fără să adoarmă (152 de comutări voluntare la 3 milioane de apeluri). La `shm`, un `futex` de așteptare înseamnă că procesul chiar adoarme: 1577 de comutări, toate scurte (în histograma off-CPU, 1554 din cele 1579 de perioade durează sub 100 µs).
 - **Mai puțin timp de CPU și o rulare mai scurtă:** 853 ms față de 2006 ms (`unix`) și 1443 ms (`net`). Munca economisită e cea a kernelului: copierea fiecărui mesaj în și din buffer-ul socket-ului.
-- **Între socket-uri, `net` a fost aici mai ieftin pe apel decât `unix`** (0,15 µs față de 0,35 µs pe `recvfrom`), invers decât m-aș fi așteptat. Nu am verificat cauza în kernel. Cel mai probabil TCP lipește mesajele mici în segmente mari, din care `recvfrom` doar copiază, pe când un socket `unix` alocă și eliberează câte un buffer pentru fiecare `sendto`.
+- **Între socket-uri, `net` a fost aici mai ieftin pe apel decât `unix`** (0,15 µs față de 0,35 µs pe `recvfrom`), invers decât ne-am fi așteptat. Nu am verificat cauza în kernel. Cel mai probabil TCP lipește mesajele mici în segmente mari, din care `recvfrom` doar copiază, pe când un socket `unix` alocă și eliberează câte un buffer pentru fiecare `sendto`.
 
 **Cazul extrem e `cpu-intensive` cu `shm`:** consumer-ul nu doarme niciodată. Verifică în buclă, sub mutex, dacă producer-ul a mai pus o valoare; mutex-ul e aproape mereu liber, deci se ia și se eliberează în user space. Rezultatul: 137 syscall-uri în 52 de secunde, toate la pornire și la oprire, 99% CPU și zero comutări voluntare în timpul lucrului. Văzut doar prin syscall-uri, procesul pare că nu face nimic; metricile de scheduler (secțiunea 5) arată că ține un CPU ocupat tot timpul. Prin comparație, consumer-ul `unix` stă blocat într-un singur `readv` de 4,88 s cât calculează producer-ul (51% CPU pe toată rularea, 445 ms/s blocat).
+
+![cpu-intensive în timp](plots/timeseries-cpu-intensive.png)
+
+Linia albastră (`shm`) stă la 100% CPU, cu zero syscall-uri, pe toată durata. Consumer-ul `unix` (portocaliu) e blocat ~1000 ms pe secundă în primele secunde, cât calculează producer-ul, apoi trece și el la 100% CPU.
 
 ### 3.3 Cum se schimbă histograma între `cpu-intensive` și `io-intensive`?
 
@@ -171,6 +182,10 @@ Histograma duratelor (`syscall_duration_histogram`, adunată pe toată rularea),
 
 ![Ponderea bucket-urilor de durată](plots/histogram-share.png)
 
+![Histograma io-intensive](plots/histogram-io-intensive.png)
+
+Aceeași histogramă pentru `io-intensive`, în număr de apeluri, pe axă logaritmică. La consumer, cele trei IPC-uri se suprapun. La producer se văd cele două forme de așteptare descrise mai jos: `sendto`-urile blocate ale `unix` în `>=10ms` și `futex`-urile `shm` în `<100us`.
+
 - **`cpu-intensive`: puține apeluri, aproape toate sub 10 µs.** La `shm` și `unix` histograma conține practic doar pornirea programului (~140 de apeluri). La `net` se adaugă 10 001 `recvfrom` de 0,5 µs în medie: datele sunt deja în socket când le cere consumer-ul, deci apelul nu așteaptă. Singurele intrări din coadă sunt așteptările după celălalt proces: un `readv` de 4,88 s la consumer-ul `unix` (bucket-ul `>=10ms`), care stă blocat cât calculează producer-ul toate valorile.
 - **`io-intensive`: de 3 ori mai multe apeluri decât mesaje, iar două treimi se mută în `<100us`.** Pentru fiecare mesaj consumer-ul face un apel de primire (`recvfrom` sau `futex`, sub 10 µs), un `write` (24 µs în medie la `unix`) și un `fsync` (37 µs). Cele două apeluri de scriere dau exact cele 66% din `<100us`. Forma e aceeași la toate cele trei IPC-uri: histograma e dată de scrierea pe disc, nu de transport.
 - **Unde se duce timpul e diferența de fond.** Consumer-ul `cpu-intensive` `net` trăiește 6,1 s, toate pe CPU, din care ~7 ms în syscall-uri. Consumer-ul `io-intensive` `unix` trăiește 0,67 s, din care 0,17 s pe CPU și 0,63 s în syscall-uri, cu ~20 000 de comutări voluntare: câte una pentru fiecare `write` și fiecare `fsync`, în care procesul doarme până răspunde stocarea.
@@ -183,6 +198,17 @@ Histograma duratelor (`syscall_duration_histogram`, adunată pe toată rularea),
 ## 4. Observer-ul: opțiuni, procese, evenimente
 
 Fundația pe care stau celelalte funcționalități. Acoperă cinci puncte din lista de bonus: opțiuni de linie de comandă, logging pe niveluri, mai multe procese sau un arbore de procese, evenimente individuale prin ring buffer și ciclul de viață al thread-urilor. Detaliile de implementare sunt în [FAZA0.md](FAZA0.md).
+
+**Drumul unei cifre, pe scurt.** Procesele observate nu sunt modificate. Programele BPF rulează în kernel, la evenimentele produse de ele, și adună contoare în map-uri; observer-ul le citește la fiecare interval, scade eșantionul anterior și scrie o linie JSON. Evenimentele individuale (un thread nou, un syscall lent) vin separat, printr-un ring buffer.
+
+| Eveniment din kernel | Ce măsoară programul BPF pus pe el | Secțiune |
+|---|---|---|
+| `raw_syscalls:sys_enter`, `sys_exit` | număr de syscall-uri, erori, durate, histogramă; bytes și operații de I/O | 3, 6, 7 |
+| `sched_switch`, `sched_wakeup`, `sched_migrate_task` | timp de CPU, comutări, așteptare pentru un CPU, timp off-CPU | 5 |
+| `sched_process_fork`, `exec`, `exit` | thread-uri și procese noi, arborele de procese | 4.3, 4.4 |
+| `handle_mm_fault`, `kmem:rss_stat` | page faults și durata lor, RSS | 7 |
+| `block_io_start`, `block_rq_issue`, `block_rq_complete` | cererile de disc și latența lor | 7.5 |
+| uprobes pe `work_publish`, `work_start`, `work_finish` | latența mesajului, timpul de procesare, lungimea cozii | 9.2 |
 
 ### 4.1 Opțiuni de linie de comandă
 
@@ -214,7 +240,12 @@ Bucla de eșantionare nu doarme o secundă între citiri: fiecare eșantion are 
 **Exemplu.** Prima linie a oricărui fișier descrie rularea (`results/market-data-long-unix-both.json`):
 
 ```json
-{"timestamp":1797083211,"event":"meta","schema_version":2,"interval_ms":1000,"arch":"x86_64","kernel":"7.0.14-linuxkit","syscall_histogram_bounds_us":[10,100,1000,10000],"latency_histogram_bounds_us":[1,10,100,1000,10000,100000,1000000],"per_syscall":8,"per_fd":4,"top_slow_syscalls":5,"slow_syscall_threshold_us":1000,"alert_threshold_us":0,"stacks":0,"scheduler":1,"self_stats":0,"page_faults":1,"app":[],"targets":[{"pid":1427140,"comm":"bash"},{"pid":1427141,"comm":"bash"}]}
+{"timestamp":1797083211,"event":"meta","schema_version":2,"interval_ms":1000,"arch":"x86_64",
+ "kernel":"7.0.14-linuxkit","syscall_histogram_bounds_us":[10,100,1000,10000],
+ "latency_histogram_bounds_us":[1,10,100,1000,10000,100000,1000000],"per_syscall":8,"per_fd":4,
+ "top_slow_syscalls":5,"slow_syscall_threshold_us":1000,"alert_threshold_us":0,"stacks":0,
+ "scheduler":1,"self_stats":0,"page_faults":1,"app":[],
+ "targets":[{"pid":1427140,"comm":"bash"},{"pid":1427141,"comm":"bash"}]}
 ```
 
 **Ce arată.** Un fișier de rezultate se poate interpreta singur: are limitele histogramelor, setările și procesele observate. Procesele apar aici ca `bash` pentru că `run.sh` le pornește oprite, înainte de `exec` (secțiunea 2); liniile `sample` au numele real.
@@ -271,8 +302,14 @@ Limita verifier-ului e de 1 000 000 de instrucțiuni, deci toate programele sunt
 **Exemplu** (`results/market-data-long-unix-both.json`, al doilea interval, cu cheile din enunț și câteva dintre cele noi):
 
 ```json
-{"timestamp":1797083213,"event":"sample","pid":1427140,"comm":"mdl-unix-produc","interval_ms":1001,"syscall_count":1434568,"syscall_errors":0,"unmatched_exits":0,"start_failures":0,"syscall_duration_histogram":[1434385,177,6,0,0],"cpu_time_ms":1451.789,"cpu_percent":99.4,"context_switches":151}
-{"timestamp":1797083213,"event":"sample","pid":1427141,"comm":"mdl-unix-consum","interval_ms":1001,"syscall_count":1431646,"syscall_errors":0,"unmatched_exits":0,"start_failures":0,"syscall_duration_histogram":[1431343,299,4,0,0],"cpu_time_ms":1457.577,"cpu_percent":99.3,"context_switches":229}
+{"timestamp":1797083213,"event":"sample","pid":1427140,"comm":"mdl-unix-produc",
+ "interval_ms":1001,"syscall_count":1434568,"syscall_errors":0,"unmatched_exits":0,
+ "start_failures":0,"syscall_duration_histogram":[1434385,177,6,0,0],"cpu_time_ms":1451.789,
+ "cpu_percent":99.4,"context_switches":151}
+{"timestamp":1797083213,"event":"sample","pid":1427141,"comm":"mdl-unix-consum",
+ "interval_ms":1001,"syscall_count":1431646,"syscall_errors":0,"unmatched_exits":0,
+ "start_failures":0,"syscall_duration_histogram":[1431343,299,4,0,0],"cpu_time_ms":1457.577,
+ "cpu_percent":99.3,"context_switches":229}
 ```
 
 **Ce arată.** Pe socket `unix`, producer-ul și consumer-ul fac practic același număr de syscall-uri pe secundă (1 434 568 și 1 431 646): fiecare `sendto` are un `recvfrom` pereche. Observate împreună, se vede și că merg în același ritm, amândouă la 99% CPU, deci niciunul nu îl așteaptă pe celălalt.
@@ -294,9 +331,12 @@ Limita verifier-ului e de 1 000 000 de instrucțiuni, deci toate programele sunt
 **Exemplu.**
 
 ```json
-{"timestamp":1797084231,"event":"thread_start","ktime_ns":78014349563637,"pid":1453924,"tid":1453925,"comm":"threads","cpu":0,"parent_tid":1453924}
-{"timestamp":1797084231,"event":"thread_exit","ktime_ns":78014457896679,"pid":1453924,"tid":1453928,"comm":"threads","cpu":7,"lifetime_ms":108.24}
-{"timestamp":1797084235,"event":"process_exit","ktime_ns":78018376545805,"pid":1453924,"tid":1453924,"comm":"threads","cpu":4}
+{"timestamp":1797084231,"event":"thread_start","ktime_ns":78014349563637,"pid":1453924,
+ "tid":1453925,"comm":"threads","cpu":0,"parent_tid":1453924}
+{"timestamp":1797084231,"event":"thread_exit","ktime_ns":78014457896679,"pid":1453924,
+ "tid":1453928,"comm":"threads","cpu":7,"lifetime_ms":108.24}
+{"timestamp":1797084235,"event":"process_exit","ktime_ns":78018376545805,"pid":1453924,
+ "tid":1453924,"comm":"threads","cpu":4}
 ```
 
 **Ce arată.** Fiecare thread apare cu momentul pornirii, părintele și durata de viață. Durata depășește cu puțin cele 100 ms cerute: e timpul de creare a thread-ului și de trezire după `nanosleep`. `process_exit` e și semnalul după care observer-ul se oprește singur.
@@ -344,14 +384,19 @@ Rezultatul de acum (observer / kernel), pe rulări de 4 secunde:
 
 Toate cele 38 de verificări trec: cele 25 de mai sus, forma pe intervale (100% și 200% CPU la `spin`, ~1000 ms/s runnable pentru două thread-uri pe un CPU, ~90 de comutări voluntare pe secundă la `sleeper`) și identitatea timp CPU + off-CPU.
 
-**Numărătorile sunt identice, iar timpul de CPU diferă cu cel mult 4 ms pe rulare. Singura diferență de fond e explicată: `runnable_delay` la `sleeper`.** Acolo observer-ul raportează cu 2–3 ms mai mult decât kernelul, adică ~7 µs la fiecare trezire. Diferența nu e a observer-ului. Un script `bpftrace` separat, pe aceleași tracepoint-uri, arată că la 349 din 366 de treziri kernelul adaugă exact 0 la `run_delay`, deși între `sched_wakeup` și intrarea pe CPU trec 2–16 µs: când trezirea face CPU-ul să replanifice imediat (un CPU liber), kernelul refolosește ceasul citit la trezire și nu mai vede intervalul. Observer-ul măsoară timpul real dintre cele două evenimente. De aceea validarea acceptă la această metrică un plus de cel mult 0,1 ms pe trezire; unde thread-urile chiar stau la coadă (două pe un CPU), cele două cifre coincid (4006,55 față de 4006,49 ms).
+**Numărătorile sunt identice, iar timpul de CPU diferă cu cel mult 4 ms pe rulare. Singura diferență de fond e explicată: `runnable_delay` la `sleeper`.** Acolo observer-ul raportează cu 2–3 ms mai mult decât kernelul, adică ~7 µs la fiecare trezire. Diferența nu e a observer-ului. Un script `bpftrace` separat, pe aceleași tracepoint-uri, arată că la 349 din 366 de treziri kernelul adaugă exact 0 la `run_delay`, deși între `sched_wakeup` și intrarea pe CPU trec 2–16 µs: când trezirea face CPU-ul să replanifice imediat (un CPU liber), kernelul refolosește ceasul citit la trezire și nu mai vede intervalul. Observer-ul măsoară timpul real dintre cele două evenimente. De aceea validarea acceptă, la `runnable_delay` și la timpul de CPU, o diferență de cel mult 0,1 ms pentru fiecare trezire sau preempțiune; unde thread-urile chiar stau la coadă (două pe un CPU), cele două cifre coincid (4006,55 față de 4006,49 ms).
 
 ### Exemplu
 
 Două thread-uri `spin` fixate pe același CPU (`observer -- taskset -c 9 testloads/spin 2 3`), al doilea eșantion, doar cheile de scheduler:
 
 ```json
-{"event":"sample","comm":"spin","interval_ms":1002,"syscall_count":0,"cpu_time_ms":2008.297,"cpu_percent":100.0,"context_switches":337,"voluntary_context_switches":0,"involuntary_context_switches":337,"cpu_migrations":0,"runnable_delay_ms":1001.787,"runnable_delay_histogram_us":[0,2,0,0,335,0,0,0],"off_cpu_time_ms":2003.555,"off_cpu_blocked_ms":1001.768,"off_cpu_runnable_ms":1001.787,"off_cpu_histogram_us":[0,2,0,0,335,0,0,0]}
+{"event":"sample","comm":"spin","interval_ms":1002,"syscall_count":0,"cpu_time_ms":2008.297,
+ "cpu_percent":100.0,"context_switches":337,"voluntary_context_switches":0,
+ "involuntary_context_switches":337,"cpu_migrations":0,"runnable_delay_ms":1001.787,
+ "runnable_delay_histogram_us":[0,2,0,0,335,0,0,0],"off_cpu_time_ms":2003.555,
+ "off_cpu_blocked_ms":1001.768,"off_cpu_runnable_ms":1001.787,
+ "off_cpu_histogram_us":[0,2,0,0,335,0,0,0]}
 ```
 
 Cele două thread-uri își împart un CPU (100% în total). Fiecare e preemptat la ~3 ms (337 de comutări involuntare pe secundă, toate așteptările în bucket-ul `<10ms`) și stă jumătate din timp runnable. Cele ~1000 ms „blocate” sunt ale thread-ului principal, care așteaptă în `pthread_join`.
@@ -359,7 +404,12 @@ Cele două thread-uri își împart un CPU (100% în total). Fiecare e preemptat
 `sleeper 10` (doarme 10 ms în buclă):
 
 ```json
-{"event":"sample","comm":"sleeper","interval_ms":999,"syscall_count":92,"cpu_time_ms":13.766,"cpu_percent":0.4,"context_switches":92,"voluntary_context_switches":92,"involuntary_context_switches":0,"cpu_migrations":4,"runnable_delay_ms":0.69,"runnable_delay_histogram_us":[0,65,27,0,0,0,0,0],"off_cpu_time_ms":994.835,"off_cpu_blocked_ms":994.145,"off_cpu_runnable_ms":0.69,"off_cpu_histogram_us":[0,0,0,0,0,92,0,0]}
+{"event":"sample","comm":"sleeper","interval_ms":999,"syscall_count":92,"cpu_time_ms":13.766,
+ "cpu_percent":0.4,"context_switches":92,"voluntary_context_switches":92,
+ "involuntary_context_switches":0,"cpu_migrations":4,"runnable_delay_ms":0.69,
+ "runnable_delay_histogram_us":[0,65,27,0,0,0,0,0],"off_cpu_time_ms":994.835,
+ "off_cpu_blocked_ms":994.145,"off_cpu_runnable_ms":0.69,
+ "off_cpu_histogram_us":[0,0,0,0,0,92,0,0]}
 ```
 
 Un `nanosleep` = un syscall `>=10ms` = o comutare voluntară = o perioadă off-CPU în bucket-ul `<100ms`. După fiecare trezire, thread-ul așteaptă un CPU câteva microsecunde.
@@ -417,14 +467,22 @@ Acoperă patru puncte din lista de bonus: defalcarea per syscall, cele mai lente
 **Exemplu** (`results/io-intensive-unix-consumer.json`):
 
 ```json
-{"event":"sample","pid":1425145,"comm":"io-unix-consume","interval_ms":1001,"syscall_count":30208,"syscall_errors":4,
- "syscalls":[{"name":"fsync","nr":82,"count":10001,"errors":0,"total_us":374555.7,"avg_us":37.45,"max_us":918.7},
-             {"name":"write","nr":64,"count":10066,"errors":0,"total_us":245241.2,"avg_us":24.36,"max_us":1472.1},
-             {"name":"recvfrom","nr":207,"count":10001,"errors":0,"total_us":8394.9,"avg_us":0.84,"max_us":937.3},
-             {"name":"openat","nr":56,"count":10,"errors":0,"total_us":1533.2,"avg_us":153.32,"max_us":1196.6},
-             {"name":"execve","nr":221,"count":2,"errors":0,"total_us":653.8,"avg_us":326.9,"max_us":541.7}],
- "slowest_syscalls":[{"name":"write","tid":1425145,"ret":50,"duration_us":1472.1,"blocked_us":1463.9,"runnable_us":0.3,"switches":1},
-                     {"name":"openat","tid":1425145,"ret":19,"duration_us":1196.6,"blocked_us":1166.8,"runnable_us":3.9,"switches":1}]}
+{"event":"sample","pid":1425145,"comm":"io-unix-consume","interval_ms":1001,"syscall_count":30208,
+  "syscall_errors":4,
+ "syscalls":[{"name":"fsync","nr":82,"count":10001,"errors":0,"total_us":374555.7,"avg_us":37.45,
+   "max_us":918.7},
+             {"name":"write","nr":64,"count":10066,"errors":0,"total_us":245241.2,"avg_us":24.36,
+               "max_us":1472.1},
+             {"name":"recvfrom","nr":207,"count":10001,"errors":0,"total_us":8394.9,"avg_us":0.84,
+               "max_us":937.3},
+             {"name":"openat","nr":56,"count":10,"errors":0,"total_us":1533.2,"avg_us":153.32,
+               "max_us":1196.6},
+             {"name":"execve","nr":221,"count":2,"errors":0,"total_us":653.8,"avg_us":326.9,
+               "max_us":541.7}],
+ "slowest_syscalls":[{"name":"write","tid":1425145,"ret":50,"duration_us":1472.1,"blocked_us":1463.9,
+   "runnable_us":0.3,"switches":1},
+                     {"name":"openat","tid":1425145,"ret":19,"duration_us":1196.6,"blocked_us":1166.8,
+                       "runnable_us":3.9,"switches":1}]}
 ```
 
 **Ce arată.** Fiecare mesaj costă un `recvfrom` (0,84 µs), un `write` (24 µs) și un `fsync` (37 µs): 98% din timpul petrecut în syscall-uri e scriere în fișier, iar transportul prin socket e neglijabil. Pe această defalcare se sprijină toată secțiunea 3: fără ea, `syscall_count` spune doar că sunt 30 208 apeluri, nu și care.
@@ -440,9 +498,12 @@ Acoperă patru puncte din lista de bonus: defalcarea per syscall, cele mai lente
 **Exemplu și ce arată.** Producer-ul `io-intensive` `unix` (`results/io-intensive-unix-producer.json`):
 
 ```json
-"slowest_syscalls":[{"name":"accept","tid":1425635,"ret":19,"duration_us":534470.2,"blocked_us":534436.4,"runnable_us":8.8,"switches":1},
-                    {"name":"sendto","tid":1425635,"ret":32,"duration_us":26425.3,"blocked_us":26415.1,"runnable_us":2.2,"switches":1},
-                    {"name":"sendto","tid":1425635,"ret":32,"duration_us":20720.4,"blocked_us":20685.7,"runnable_us":26.4,"switches":1}]
+"slowest_syscalls":[{"name":"accept","tid":1425635,"ret":19,"duration_us":534470.2,
+  "blocked_us":534436.4,"runnable_us":8.8,"switches":1},
+                    {"name":"sendto","tid":1425635,"ret":32,"duration_us":26425.3,"blocked_us":26415.1,
+                      "runnable_us":2.2,"switches":1},
+                    {"name":"sendto","tid":1425635,"ret":32,"duration_us":20720.4,"blocked_us":20685.7,
+                      "runnable_us":26.4,"switches":1}]
 ```
 
 Media unui `sendto` e 79 µs, dar lista arată de unde vine: 47 de apeluri blocate între 10 și 26 ms fiecare, cât buffer-ul socket-ului e plin. O medie sau o histogramă pe decade nu arată asta.
@@ -471,8 +532,12 @@ Primele două rânduri sunt din Faza 2; al treilea e refăcut acum.
 ```
 
 ```json
-{"timestamp":1797084227,"event":"latency_alert","ktime_ns":78010943799094,"pid":1453867,"tid":1453867,"comm":"io-unix-consume","cpu":0,"syscall":"fsync","nr":82,"ret":0,"duration_us":4139.3,"blocked_us":4127.3,"runnable_us":2.5,"switches":2}
-{"timestamp":1797084228,"event":"latency_alert","ktime_ns":78011671010428,"pid":1453867,"tid":1453867,"comm":"io-unix-consume","cpu":0,"syscall":"fsync","nr":82,"ret":0,"duration_us":3218.1,"blocked_us":135.9,"runnable_us":3072.0,"switches":2}
+{"timestamp":1797084227,"event":"latency_alert","ktime_ns":78010943799094,"pid":1453867,
+ "tid":1453867,"comm":"io-unix-consume","cpu":0,"syscall":"fsync","nr":82,"ret":0,
+ "duration_us":4139.3,"blocked_us":4127.3,"runnable_us":2.5,"switches":2}
+{"timestamp":1797084228,"event":"latency_alert","ktime_ns":78011671010428,"pid":1453867,
+ "tid":1453867,"comm":"io-unix-consume","cpu":0,"syscall":"fsync","nr":82,"ret":0,
+ "duration_us":3218.1,"blocked_us":135.9,"runnable_us":3072.0,"switches":2}
 ```
 
 **Ce arată.** Dovezile separă cele două feluri de încetinire, care altfel arată la fel (un syscall lung). Primul `fsync` din exemplu a stat blocat 4,13 ms din 4,14: a așteptat discul. Al doilea a fost blocat doar 0,14 ms și a stat 3,07 ms runnable: discul a răspuns repede, dar thread-ul a așteptat un procesor. În scenariul `slow-consumer` (secțiunea 9.1), aceeași listă arată un `sendto` de 85 ms blocat integral la producer: exact partea din perioada de 100 ms în care consumer-ul e oprit de cgroup.
@@ -568,13 +633,23 @@ Micile diferențe în plus (40 de fault-uri, 643 de bytes citiți, 100 de bytes 
 Consumer-ul `io-intensive` `unix`, rulat de pe discul mașinii virtuale (`results/disk/io-intensive-unix-consumer.json`, cu restul cheilor scoase):
 
 ```json
-{"event":"sample","pid":1453704,"comm":"io-unix-consume","interval_ms":1000,"read_bytes":113376,"write_bytes":269363,"read_operations":3543,"write_operations":3566,"io_errors":0,"io_duration_histogram_us":[3034,4072,3,0,0,0,0,0],"block_io_requests":3544,"block_io_latency_histogram_us":[0,0,3541,3,0,0,0,0],"io":[{"fd":17,"type":"file","ino":618094,"name":"updates.log","read_bytes":0,"read_operations":0,"write_bytes":175105,"write_operations":3542},{"fd":16,"type":"socket","ino":563318420,"name":"UNIX-STREAM","read_bytes":113344,"read_operations":3542,"write_bytes":0,"write_operations":0},{"fd":1,"type":"char","ino":61,"name":"null","read_bytes":0,"read_operations":0,"write_bytes":94208,"write_operations":23}]}
+{"event":"sample","pid":1453704,"comm":"io-unix-consume","interval_ms":1000,"read_bytes":113376,
+ "write_bytes":269363,"read_operations":3543,"write_operations":3566,"io_errors":0,
+ "io_duration_histogram_us":[3034,4072,3,0,0,0,0,0],"block_io_requests":3544,
+ "block_io_latency_histogram_us":[0,0,3541,3,0,0,0,0],
+ "io":[{"fd":17,"type":"file","ino":618094,"name":"updates.log","read_bytes":0,"read_operations":0,
+   "write_bytes":175105,"write_operations":3542},
+       {"fd":16,"type":"socket","ino":563318420,"name":"UNIX-STREAM","read_bytes":113344,
+         "read_operations":3542,"write_bytes":0,"write_operations":0},
+       {"fd":1,"type":"char","ino":61,"name":"null","read_bytes":0,"read_operations":0,
+         "write_bytes":94208,"write_operations":23}]}
 ```
 
 Linia `block_device` din același interval:
 
 ```json
-{"timestamp":1797084219,"event":"block_device","dev":"254:0","requests":17680,"bytes":59166720,"latency_histogram_us":[0,0,15016,2664,0,0,0,0]}
+{"timestamp":1797084219,"event":"block_device","dev":"254:0","requests":17680,"bytes":59166720,
+ "latency_histogram_us":[0,0,15016,2664,0,0,0,0]}
 ```
 
 În intervalul acesta consumer-ul a primit 3542 de mesaje de pe socket-ul `UNIX-STREAM`, a scris 3542 de linii în `updates.log` și a trimis 3544 de cereri de disc, aproape toate terminate în 10–100 µs. Pe disc s-au terminat în același timp 17 680 de cereri.
@@ -897,8 +972,16 @@ Costul unui marcaj, măsurat în Faza 5 pe un binar nativ: 0,8 ns fără sondă 
 **Exemplu** (`results/scenario-cpu-spike-unix-both.json`, consumer-ul într-un interval liniștit și într-unul sub încărcare, cu restul cheilor scoase):
 
 ```json
-{"event":"sample","comm":"sc-unix-consume","interval_ms":250,"cpu_percent":9.2,"runnable_delay_ms":0.562,"messages_started":19507,"messages_finished":19507,"message_latency_avg_us":39.3,"message_latency_histogram_us":[0,0,19248,259,0,0,0,0],"processing_time_avg_us":0.2,"processing_time_histogram_us":[19412,93,2,0,0,0,0,0],"queue_depth":19}
-{"event":"sample","comm":"sc-unix-consume","interval_ms":250,"cpu_percent":11.6,"runnable_delay_ms":96.877,"messages_started":14278,"messages_finished":14278,"message_latency_avg_us":1056.4,"message_latency_histogram_us":[0,1,976,10807,2214,280,0,0],"processing_time_avg_us":0.3,"processing_time_histogram_us":[14213,56,8,1,0,0,0,0],"queue_depth":36}
+{"event":"sample","comm":"sc-unix-consume","interval_ms":250,"cpu_percent":9.2,
+ "runnable_delay_ms":0.562,"messages_started":19507,"messages_finished":19507,
+ "message_latency_avg_us":39.3,"message_latency_histogram_us":[0,0,19248,259,0,0,0,0],
+ "processing_time_avg_us":0.2,"processing_time_histogram_us":[19412,93,2,0,0,0,0,0],
+ "queue_depth":19}
+{"event":"sample","comm":"sc-unix-consume","interval_ms":250,"cpu_percent":11.6,
+ "runnable_delay_ms":96.877,"messages_started":14278,"messages_finished":14278,
+ "message_latency_avg_us":1056.4,"message_latency_histogram_us":[0,1,976,10807,2214,280,0,0],
+ "processing_time_avg_us":0.3,"processing_time_histogram_us":[14213,56,8,1,0,0,0,0],
+ "queue_depth":36}
 ```
 
 **Ce arată.** În intervalul liniștit, consumer-ul primește 19 507 de mesaje, aproape toate în 10–100 µs (media 39,3 µs). Sub încărcare primește 14 278, latența medie ajunge la 1056 µs, iar timpul de procesare rămâne 0,2–0,3 µs: mesajele nu sunt procesate mai încet, ci așteaptă mai mult până când consumer-ul primește un procesor (`runnable_delay_ms` trece de la 0,562 la 97 ms dintr-un interval de 250 ms).
@@ -1009,3 +1092,71 @@ Pe o mașină pe care directorul de lucru e pe un disc obișnuit și binarele su
 | [ARHITECTURA.md](ARHITECTURA.md) | arhitectura: build, programe BPF, map-uri, module, `run.sh` |
 | [FAZA0.md](FAZA0.md) – [FAZA6.md](FAZA6.md) | fiecare fază a bonusului: implementare, verificări, abateri de la plan, limite |
 | [PLAN.md](PLAN.md), [PROGRES.md](PROGRES.md) | planul bonusului și stadiul lui |
+
+## 12. Cum am lucrat
+
+### 12.1 Firul lucrului
+
+Am pornit de la partea obligatorie: TODO 1–6, descrise în [TODO1-6.md](TODO1-6.md). Abia după aceea ne-am uitat la bonus.
+
+Lista de bonus e lungă, așa că am făcut întâi un plan ([PLAN.md](PLAN.md)) și l-am împărțit în faze. Ordinea a ieșit din două întrebări: ce depinde de ce și cât costă fiecare punct.
+
+1. **Fundația înaintea metricilor.** Aproape orice metrică nouă are nevoie de aceleași lucruri: mai multe procese, stare pe thread, un canal pentru evenimente individuale, opțiuni. Le-am făcut pe toate în Faza 0, ca fazele următoare să adauge doar contoare.
+2. **Scheduler-ul înaintea syscall-urilor lente.** „De ce a durat mult acest syscall” are un răspuns doar dacă știi cât a stat thread-ul blocat și cât a așteptat un CPU. De aceea alertele cu dovezi (Faza 2) vin după metricile de scheduler (Faza 1).
+3. **Scenariile la sfârșit.** Un scenariu nu e o funcționalitate, e o întrebare pusă observer-ului. Are rost abia când observer-ul poate răspunde: cu metrici de scheduler, de I/O și de aplicație.
+
+Fiecare fază s-a încheiat cu un document (`FAZA0.md`–`FAZA6.md`) care spune ce s-a făcut, cum a fost verificat, unde ne-am abătut de la plan și ce limite au rămas. Raportul de față e rezumatul lor.
+
+### 12.2 Regula care a ținut proiectul drept
+
+**Nicio metrică nu intră în raport fără o referință independentă cu care să fie comparată.** Un contor care arată plauzibil nu e o dovadă că e corect.
+
+Regula a devenit obligatorie din cauza mediului: `strace` și `perf` nu mergeau în containerul de lucru, deci nu aveam cu ce compara de-a gata. Am scris în schimb programe mici cu comportament cunoscut (`testloads/`): un număr știut de thread-uri, de pagini atinse, de bytes scriși. Unde se putea, programul de test citește la sfârșit ce a contabilizat kernelul despre el, iar un script compară cele două părți (`scripts/validate-*.py`).
+
+De aici vin cele trei tabele de validare din secțiunile 5, 7 și 9. Tot de aici vine și lucrul cel mai util pe care l-am învățat despre scheduler: verificarea ne-a arătat o diferență de câteva microsecunde pe trezire între observer și kernel, iar căutând-o am aflat că kernelul nu numără acea așteptare (secțiunea 5).
+
+### 12.3 Decizii și motivele lor
+
+| Decizie | De ce |
+|---|---|
+| arhitectura kernelului se ia din BTF, nu din `uname -m` | în containerul de lucru cele două diferă; cu `uname`, `clock_nanosleep` apărea ca `getgroups` |
+| contoare cumulative în kernel, diferența făcută în user space | programul BPF doar adună, fără resetări și fără curse; o metrică nouă înseamnă un câmp în plus |
+| un slot de statistici pe proces, filtrare printr-un map | același cod pentru un proces, pentru mai multe și pentru un arbore |
+| cheia stării pe thread e `tid`, nu thread-ul curent | evenimentele de scheduler nu rulează în contextul thread-ului despre care sunt |
+| timpul în curs se adaugă la fiecare eșantion | altfel un thread care nu e comutat 5 secunde arată 0% de patru ori și apoi 500% |
+| syscall-urile de I/O sunt alese după nume, din tabelul generat la build | numerele diferă între arhitecturi; în codul BPF nu există niciun număr de syscall |
+| programele de page fault se atașează separat | dacă funcția nu poate fi urmărită pe un kernel, restul observer-ului tot pornește |
+| `run.sh` pornește procesul observat oprit | altfel procesele scurte se terminau înainte de atașare |
+| scenariile folosesc o copie configurabilă a workload-ului | enunțul interzice modificarea workload-urilor |
+
+### 12.4 Ce nu a mers din prima
+
+- **Defalcarea RSS pe CPU.** Am vrut să adunăm și părțile per-CPU ale contoarelor de memorie, dar kernelul de lucru nu exportă simbolurile necesare. Am renunțat și am scris limita în raport: RSS e aproximativ.
+- **Uprobes pe binare traduse.** Programul observat murea cu `SIGSEGV` imediat ce puneam o sondă. Cauza: breakpoint-ul scris de kernel strică codul pe care îl traduce emulatorul. Observer-ul refuză acum astfel de binare, iar metricile de aplicație au fost verificate pe binare native.
+- **Zero cereri de disc la `io-intensive`.** Programele de block I/O erau corecte, dar un workload care face 10 000 de `fsync` nu arăta nicio cerere de disc. Cauza era mediul: directorul de lucru e partajat cu gazda și nu trece prin stratul de block. De aici rulările separate din `results/disk/`.
+- **O explicație greșită, prinsă la recitire.** Scrisesem că diferența dintre 27 și 32 de bytes pe mesaj vine din citiri parțiale. Uitându-ne în surse, structura e pur și simplu împachetată în varianta `net`.
+- **O măsurătoare stricată de noi.** Am editat `run.sh` în timp ce rula o serie de măsurători; rularea în curs a eșuat și a trebuit refăcută.
+- **Patru greșeli găsite de celălalt membru al echipei,** la o verificare făcută separat, pe altă mașină: `run.sh` raporta succes fără eșantioane, un tabel calcula greșit rata la alt interval decât o secundă, generatorul de date scria o linie goală în plus, iar un test depindea de mesajele lui `dd`. Toate patru erau reale și sunt corectate. Linia goală e motivul pentru care rulările `market-data-long` au 3 000 001 mesaje (secțiunea 2).
+
+### 12.5 Cum am folosit un LLM
+
+Am folosit asistenți LLM pe tot parcursul proiectului, nu doar pentru întrebări punctuale.
+
+**Ce am folosit și la ce.**
+
+- **Claude Code** (un asistent care rulează în terminal, cu acces la depozit și la mașină): cu el au fost făcute planul pe faze, implementarea observer-ului, programele de test, scripturile, măsurătorile și ciornele documentației, inclusiv ale acestui raport.
+- **ChatGPT:** folosit de celălalt membru al echipei pentru verificarea independentă din secțiunea 12.4.
+
+**Cum l-am condus.**
+
+- **Câte o fază pe rând.** Fiecare sesiune pornea din `PROGRES.md`, care spune ce e gata și ce urmează, și se încheia cu documentul fazei. Așa, o sesiune nouă nu depindea de memoria celei dinainte.
+- **Reguli scrise, nu repetate.** Restricțiile temei (doar C + eBPF + libbpf, fără `/proc` pentru metrici, workload-urile neatinse) stau într-un fișier pe care asistentul îl citește la fiecare sesiune.
+- **Validare cerută explicit.** Regula din secțiunea 12.2 e felul în care am ținut sub control un cod pe care nu l-am scris rând cu rând: fiecare metrică trebuia să treacă o comparație cu o referință pe care asistentul nu o putea potrivi din condei.
+
+**Unde s-a greșit și ce am făcut cu asta.** Un asistent greșește pe un ton la fel de sigur ca atunci când are dreptate. Explicația cu citirile parțiale din secțiunea 12.4 a ajuns într-un document fără să fi fost verificată în surse, iar linia goală din generator și rata calculată greșit au stat în depozit până la verificarea independentă. De aceea nu ne-am oprit la „validările trec”:
+
+- am cerut o a doua verificare, cu altă unealtă și pe altă mașină;
+- unde o cifră nu se potrivea, s-a căutat cauza, nu o toleranță mai mare. Diferența de la trezire a fost acceptată în validare abia după ce a fost măsurată separat, cu `bpftrace`;
+- limitele sunt scrise în raport (secțiunea 10), inclusiv faptul că cifrele vin dintr-un container și nu de pe mașina virtuală a cursului.
+
+**Ce rămâne al nostru.** Ce am cerut, ce am acceptat, decizia de a verifica independent și răspunderea pentru ce e scris aici, oricine a tastat rândurile.

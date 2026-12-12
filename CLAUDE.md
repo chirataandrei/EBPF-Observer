@@ -12,7 +12,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 University assignment: build an eBPF observer (C + libbpf) that attaches to a PID and prints one JSON line per second describing that process from the kernel's point of view. Then use it to compare producer/consumer workloads over three IPC mechanisms and write `REPORT.md`. See `README.md` (tasks, grading) and `observer/README.md` (definitions and suggested tracepoints for bonus metrics).
 
-`REPORT.md` (Romanian) is the final report: the analysis the assignment asks for and one section per bonus feature, with figures taken from `results/` (`results/disk/` holds the io-intensive consumers run by hand from a local disk, `results/overhead/` the overhead measurement). If results are regenerated, the figures in the report must be updated to match.
+`REPORT.md` (Romanian) is the final report: the analysis the assignment asks for and one section per bonus feature, with figures taken from `results/` (`results/disk/` holds the io-intensive consumers run by hand from a local disk, `results/overhead/` the overhead measurement). If results are regenerated, the figures in the report must be updated to match. `REPORT.pdf` is the same report built by `scripts/report-pdf.sh`; section 12 of the report describes how the work was done, including the use of an LLM, which the course asks to be stated in the report.
 
 **Start here in a new session: `PROGRES.md`** (Romanian) says which phases of `PLAN.md` are done, the working conventions (one `FAZAn.md` per phase, commit style), the quirks of this workspace (x86_64 userland on an arm64 kernel via Rosetta: kernel arch comes from `vmlinux.h`, strace/perf do not work, uprobes only work on natively built arm64 binaries) and what comes next.
 
@@ -45,6 +45,7 @@ scripts/plot.py [results_dir] [-o plots]   # PNG charts in plots/ (needs python3
 scripts/overhead.py [-n RUNS] [WORKLOAD:IPC...]   # workload time with/without the observer -> results/overhead/overhead.json
 scripts/compare-tools.py WORKLOAD IPC | -- CMD    # syscall counts and run time: observer vs strace -c, perf trace -s, bpftrace
 scripts/validate-mem-io.py [DIR]        # page faults, RSS, io and block io against pf-touch, io-lab and dd (DIR on a real disk, default /var/tmp)
+scripts/report-pdf.sh [OUT.pdf]         # REPORT.md -> REPORT.pdf (needs pandoc and weasyprint); rerun after any change to REPORT.md or plots/
 scripts/validate.sh                     # end-to-end check on a new machine: build, format, the three validate-*.py, one observed run per workload (results/ untouched)
 ```
 
