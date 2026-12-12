@@ -17,7 +17,7 @@ Raportul are trei părți: cum au fost obținute datele, analiza cerută de enun
 8. [Grafice, comparație cu alte unelte, overhead](#8-grafice-comparație-cu-alte-unelte-overhead)
 9. [Scenarii și metrici de aplicație](#9-scenarii-și-metrici-de-aplicație)
 10. [Limite cunoscute](#10-limite-cunoscute)
-11. [Cum se reproduce](#11-cum-se-reproduce)
+11. [Cum se reproduce]( #11-cum-se-reproduce)
 
 ## 1. Rezumat
 
