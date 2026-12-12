@@ -37,7 +37,8 @@ def run(cmd, tag, cwd, interval="200"):
     """Samples, block_device lines and the line the program printed."""
     out = os.path.join(cwd, "observer.json")
     proc = subprocess.run(
-        [OBSERVER, "-q", "-i", interval, "-o", out, "--"] + cmd, cwd=cwd,
+        [OBSERVER, "-q", "-i", interval, "--per-fd", "16", "-o", out, "--"]
+        + cmd, cwd=cwd,
         stderr=subprocess.PIPE, text=True, check=False)
     lines = [json.loads(x) for x in open(out) if x.strip()]
     own = None
@@ -138,6 +139,27 @@ def main():
               sum(d["requests"] for d in devices),
               total(samples, "block_io_requests"), at_least=True)
 
+        # Per descriptor: the file, both ends of the pipe, both sockets.
+        rows = {}
+        for s in samples:
+            for r in s["io"]:
+                agg = rows.setdefault((r["type"], r.get("name", "")),
+                                      {"read_bytes": 0, "write_bytes": 0})
+                agg["read_bytes"] += r["read_bytes"]
+                agg["write_bytes"] += r["write_bytes"]
+        # The program's report goes to stderr, which is a pipe here too.
+        report = own["write_bytes"] - 4096000 - 2 * 32000
+        for kind, fname, key, want in (
+                ("file", "io-lab.tmp", "write_bytes", 4096000),
+                ("file", "io-lab.tmp", "read_bytes", 4096000),
+                ("pipe", "", "write_bytes", 32000 + report),
+                ("pipe", "", "read_bytes", 32000),
+                ("socket", "UNIX-STREAM", "write_bytes", 32000),
+                ("socket", "UNIX-STREAM", "read_bytes", 32000)):
+            got = rows.get((kind, fname), {}).get(key, 0)
+            check(name, f"io[] {kind} {fname} {key}".replace("  ", " "),
+                  got, want)
+
         # dd prints three short messages besides the data.
         name = "dd bs=4k count=1000 to /dev/null"
         samples, _, _ = run(["dd", "if=/dev/zero", "of=/dev/null", "bs=4k",
@@ -146,8 +168,10 @@ def main():
               abs_tol=300)
         check(name, "write_operations", total(samples, "write_operations"),
               1000, abs_tol=5)
+        # Nothing dd writes reaches a disk. Loading the program may read
+        # a few pages of it when they are not in the page cache.
         check(name, "block_io_requests", total(samples, "block_io_requests"),
-              0)
+              0, abs_tol=16)
 
     if failed:
         print(f"\n{failed} check(s) failed")

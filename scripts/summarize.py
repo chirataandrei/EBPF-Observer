@@ -14,6 +14,9 @@ The scheduler table (files that have cpu_percent) uses every sample: a
 CPU-bound process may make no syscalls at all. Rates are per second of
 observed time; the last sample of a process that exited covers a partial
 interval, which pulls the averages of short runs down a little.
+
+The memory and I/O table (files that have read_bytes) shows totals over
+the run; RSS is the largest value any sample saw.
 """
 import glob
 import json
@@ -86,6 +89,28 @@ def sched_summary(rows):
     }
 
 
+def mem_io_summary(rows):
+    """Memory and I/O totals over the run, or None (older files)."""
+    if not rows or "read_bytes" not in rows[0]:
+        return None
+
+    def total(key):
+        return sum(r.get(key, 0) for r in rows)
+
+    return {
+        "minor": total("minor_page_faults"),
+        "major": total("major_page_faults"),
+        "rss": max(r["rss_bytes"] for r in rows),
+        "shmem": max(r["rss_shmem_bytes"] for r in rows),
+        "read_bytes": total("read_bytes"),
+        "write_bytes": total("write_bytes"),
+        "read_ops": total("read_operations"),
+        "write_ops": total("write_operations"),
+        "io_errors": total("io_errors"),
+        "block": total("block_io_requests"),
+    }
+
+
 def split_name(path):
     # <workload>-<ipc>-<role>.json, the workload name may contain '-'
     stem = os.path.basename(path)[: -len(".json")]
@@ -108,12 +133,12 @@ def main():
             if len(groups) > 1:
                 label = f"{role}:{rows[0].get('comm', pid)}"
             data.append((workload, ipc, label, summarize(rows),
-                         sched_summary(rows)))
+                         sched_summary(rows), mem_io_summary(rows)))
 
     print("| workload | ipc | role | active s | total calls | calls/s "
           "| errors | unmatched | start fail |")
     print("|---|---|---|--:|--:|--:|--:|--:|--:|")
-    for w, ipc, role, s, _ in data:
+    for w, ipc, role, s, _, _ in data:
         print(f"| {w} | {ipc} | {role} | {s['active']} | {s['total']} "
               f"| {s['per_sec']:.0f} | {s['errors']} | {s['unmatched']} "
               f"| {s['start_fail']} |")
@@ -123,14 +148,20 @@ def main():
     print()
     print("| workload | ipc | role | " + " | ".join(BUCKETS) + " |")
     print("|---|---|---|" + "--:|" * len(BUCKETS))
-    for w, ipc, role, s, _ in data:
+    for w, ipc, role, s, _, _ in data:
         n = sum(s["hist"])
         pct = [f"{100 * v / n:.2f}" if n else "-" for v in s["hist"]]
         print(f"| {w} | {ipc} | {role} | " + " | ".join(pct) + " |")
 
-    sched = [(w, ipc, role, c) for w, ipc, role, _, c in data if c]
-    if not sched:
-        return
+    sched = [(w, ipc, role, c) for w, ipc, role, _, c, _ in data if c]
+    if sched:
+        print_sched(sched)
+    mem_io = [(w, ipc, role, m) for w, ipc, role, _, _, m in data if m]
+    if mem_io:
+        print_mem_io(mem_io)
+
+
+def print_sched(sched):
     print()
     print("Scheduler (per second of observed time)")
     print()
@@ -142,6 +173,23 @@ def main():
               f"| {c['cpu_percent']:.1f} | {c['vol']:.0f} "
               f"| {c['invol']:.0f} | {c['migr']:.1f} "
               f"| {c['runnable']:.1f} | {c['blocked']:.0f} |")
+
+
+
+def print_mem_io(mem_io):
+    print()
+    print("Memory and I/O (totals over the run; RSS: largest sample)")
+    print()
+    print("| workload | ipc | role | minor faults | major faults "
+          "| rss KiB | shmem KiB | read bytes | read ops | write bytes "
+          "| write ops | io errors | block requests |")
+    print("|---|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|")
+    for w, ipc, role, m in mem_io:
+        print(f"| {w} | {ipc} | {role} | {m['minor']} | {m['major']} "
+              f"| {m['rss'] // 1024} | {m['shmem'] // 1024} "
+              f"| {m['read_bytes']} | {m['read_ops']} "
+              f"| {m['write_bytes']} | {m['write_ops']} "
+              f"| {m['io_errors']} | {m['block']} |")
 
 
 if __name__ == "__main__":
