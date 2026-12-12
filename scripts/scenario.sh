@@ -12,12 +12,25 @@
 #                    messages, then a pause of SC_PAUSE_US; sampled every
 #                    100 ms so the bursts show
 #     multi-consumer the scenarios workload with SC_CONSUMERS consumers
+#     cpu-spike      the scenarios workload at a steady pace, with stress-ng
+#                    on every CPU for a few seconds in the middle of the
+#                    run, and application metrics (observer --app)
+#     disk-spike     the same, with a consumer that logs every update and
+#                    fsyncs it, and stress-ng writing to the same disk in
+#                    the middle of the run
 #   ipc:   shm | unix | net (default unix)
 #   role:  consumer | producer | both (default both)
 # Env:     SCENARIO_WORKLOAD  workload of the first three (default
 #                             market-data-long)
 #          STRESS_CPUS        stress-ng workers of cpu-load (default: nproc)
+#                             and of cpu-spike (default: twice nproc)
 #          CPU_QUOTA          slow-consumer: percent of one CPU (default 20)
+#          SPIKE_AFTER        the spikes: seconds until stress-ng starts
+#                             (default 5) ...
+#          SPIKE_SECONDS      ... and how long it runs (default 4)
+#          STRESS_DISK        disk-spike: stress-ng disk writers (default 4)
+#          SC_APP=0           the spikes: no application metrics
+#          WORKLOAD_BIN       directory of the sc-* binaries, if not Bazel's
 #          SC_*               parameters of the scenarios workload (see
 #                             scenarios/shared-libs/scenario.h); each
 #                             scenario has its own defaults
@@ -80,6 +93,20 @@ start_stress() {
 	sleep 1
 }
 
+# The same for a while in the middle of the run: stress-ng with the given
+# options starts SPIKE_AFTER seconds from now and runs for SPIKE_SECONDS.
+start_spike() {
+	command -v stress-ng >/dev/null ||
+		die "stress-ng not found (sudo apt install stress-ng)"
+	# Build now, so the wait is not spent building.
+	(cd "$root" && bazel build //... >/dev/null 2>&1) || true
+	(
+		sleep "${SPIKE_AFTER:-5}"
+		exec stress-ng "$@" --timeout "${SPIKE_SECONDS:-4}" --quiet
+	) &
+	stress_pid=$!
+}
+
 # A cgroup whose members may use $1 percent of one CPU: the kernel takes
 # the CPU away once the quota of a period is used up.
 make_cgroup() {
@@ -125,7 +152,37 @@ multi-consumer)
 	workload=scenarios
 	export SC_CONSUMERS=${SC_CONSUMERS:-3}
 	;;
+cpu-spike)
+	workload=scenarios
+	export SC_APP=${SC_APP:-1}
+	# About 80000 messages a second, for about 13 seconds.
+	export SC_MESSAGES=${SC_MESSAGES:-1000000}
+	export SC_BURST=${SC_BURST:-100}
+	export SC_PAUSE_US=${SC_PAUSE_US:-1000}
+	export OBSERVER_ARGS=${OBSERVER_ARGS:--i 250}
+	# More workers than CPUs: a thread that wakes up finds no CPU free.
+	start_spike --cpu "${STRESS_CPUS:-$((2 * $(nproc)))}"
+	;;
+disk-spike)
+	workload=scenarios
+	export SC_APP=${SC_APP:-1}
+	# On a local disk: a directory shared with a VM host has no block
+	# requests to show.
+	export SC_LOG=${SC_LOG:-/var/tmp/scenario-updates.log}
+	export SC_SYNC_EVERY=${SC_SYNC_EVERY:-1}
+	# About 450 messages a second: a disk that takes 1 ms to fsync
+	# still keeps up when nothing else writes to it.
+	export SC_MESSAGES=${SC_MESSAGES:-7000}
+	export SC_BURST=${SC_BURST:-5}
+	export SC_PAUSE_US=${SC_PAUSE_US:-10000}
+	export OBSERVER_ARGS=${OBSERVER_ARGS:--i 250}
+	rm -f "$SC_LOG"
+	start_spike --hdd "${STRESS_DISK:-4}" --temp-path "$(dirname "$SC_LOG")"
+	;;
 *) usage ;;
 esac
 
 RUN_NAME=scenario-$scenario-$ipc-$role "$root/run.sh" "$workload" "$ipc" "$role"
+if [ "$scenario" = disk-spike ]; then
+	rm -f "$SC_LOG"
+fi

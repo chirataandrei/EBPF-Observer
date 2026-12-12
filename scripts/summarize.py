@@ -17,6 +17,10 @@ interval, which pulls the averages of short runs down a little.
 
 The memory and I/O table (files that have read_bytes) shows totals over
 the run; RSS is the largest value any sample saw.
+
+The application table (files recorded with observer --app) shows the
+marker calls over the run, the average message latency and processing
+time, and the largest queue depth any sample saw.
 """
 import glob
 import json
@@ -111,6 +115,34 @@ def mem_io_summary(rows):
     }
 
 
+def app_summary(rows):
+    """Application marker totals over the run, or None (no --app)."""
+    if not rows or "messages_published" not in rows[0]:
+        return None
+
+    def total(key):
+        return sum(r.get(key, 0) for r in rows)
+
+    def average(avg_key, hist_key):
+        # The per-interval averages, weighted by their number of values.
+        n = [sum(r[hist_key]) for r in rows]
+        if not sum(n):
+            return None
+        return sum(r[avg_key] * k for r, k in zip(rows, n)) / sum(n)
+
+    return {
+        "published": total("messages_published"),
+        "started": total("messages_started"),
+        "finished": total("messages_finished"),
+        "latency": average("message_latency_avg_us",
+                           "message_latency_histogram_us"),
+        "work": average("processing_time_avg_us",
+                        "processing_time_histogram_us"),
+        "depth": max((r["queue_depth"] for r in rows if "queue_depth" in r),
+                     default=None),
+    }
+
+
 def split_name(path):
     # <workload>-<ipc>-<role>.json, the workload name may contain '-'
     stem = os.path.basename(path)[: -len(".json")]
@@ -133,12 +165,13 @@ def main():
             if len(groups) > 1:
                 label = f"{role}:{rows[0].get('comm', pid)}"
             data.append((workload, ipc, label, summarize(rows),
-                         sched_summary(rows), mem_io_summary(rows)))
+                         sched_summary(rows), mem_io_summary(rows),
+                         app_summary(rows)))
 
     print("| workload | ipc | role | active s | total calls | calls/s "
           "| errors | unmatched | start fail |")
     print("|---|---|---|--:|--:|--:|--:|--:|--:|")
-    for w, ipc, role, s, _, _ in data:
+    for w, ipc, role, s, _, _, _ in data:
         print(f"| {w} | {ipc} | {role} | {s['active']} | {s['total']} "
               f"| {s['per_sec']:.0f} | {s['errors']} | {s['unmatched']} "
               f"| {s['start_fail']} |")
@@ -148,17 +181,20 @@ def main():
     print()
     print("| workload | ipc | role | " + " | ".join(BUCKETS) + " |")
     print("|---|---|---|" + "--:|" * len(BUCKETS))
-    for w, ipc, role, s, _, _ in data:
+    for w, ipc, role, s, _, _, _ in data:
         n = sum(s["hist"])
         pct = [f"{100 * v / n:.2f}" if n else "-" for v in s["hist"]]
         print(f"| {w} | {ipc} | {role} | " + " | ".join(pct) + " |")
 
-    sched = [(w, ipc, role, c) for w, ipc, role, _, c, _ in data if c]
+    sched = [(w, ipc, role, c) for w, ipc, role, _, c, _, _ in data if c]
     if sched:
         print_sched(sched)
-    mem_io = [(w, ipc, role, m) for w, ipc, role, _, _, m in data if m]
+    mem_io = [(w, ipc, role, m) for w, ipc, role, _, _, m, _ in data if m]
     if mem_io:
         print_mem_io(mem_io)
+    app = [(w, ipc, role, a) for w, ipc, role, _, _, _, a in data if a]
+    if app:
+        print_app(app)
 
 
 def print_sched(sched):
@@ -190,6 +226,24 @@ def print_mem_io(mem_io):
               f"| {m['read_bytes']} | {m['read_ops']} "
               f"| {m['write_bytes']} | {m['write_ops']} "
               f"| {m['io_errors']} | {m['block']} |")
+
+
+def print_app(app):
+    def num(v, fmt):
+        return "-" if v is None else format(v, fmt)
+
+    print()
+    print("Application markers (totals over the run; averages per "
+          "message; queue depth: largest sample)")
+    print()
+    print("| workload | ipc | role | published | started | finished "
+          "| latency avg us | processing avg us | max queue depth |")
+    print("|---|---|---|--:|--:|--:|--:|--:|--:|")
+    for w, ipc, role, a in app:
+        print(f"| {w} | {ipc} | {role} | {a['published']} "
+              f"| {a['started']} | {a['finished']} "
+              f"| {num(a['latency'], '.1f')} | {num(a['work'], '.1f')} "
+              f"| {num(a['depth'], 'd')} |")
 
 
 if __name__ == "__main__":
