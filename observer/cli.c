@@ -1,9 +1,29 @@
 /* Command line parsing. */
 #include <errno.h>
+#include <getopt.h>
 #include <limits.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "obs.h"
+
+static const char usage_text[] =
+	"Usage: %s [options] PID [PID...]\n"
+	"\n"
+	"Attach to the given processes and print one JSON line per process\n"
+	"for every sampling interval.\n"
+	"\n"
+	"Options:\n"
+	"  -i, --interval MS     sampling interval in ms (default 1000)\n"
+	"  -d, --duration SEC    stop after SEC seconds (default: run until\n"
+	"                        interrupted)\n"
+	"  -o, --output FILE     write JSON to FILE instead of stdout\n"
+	"  -h, --help            show this help\n";
+
+void usage(FILE *f, const char *prog)
+{
+	fprintf(f, usage_text, prog);
+}
 
 int parse_pid(const char *str, pid_t *pid)
 {
@@ -16,5 +36,87 @@ int parse_pid(const char *str, pid_t *pid)
 		return -1;
 
 	*pid = (pid_t)val;
+	return 0;
+}
+
+static int parse_uint(const char *str, unsigned long min, unsigned long max,
+		      unsigned long *out)
+{
+	unsigned long val;
+	char *end;
+
+	if (*str == '-')
+		return -1;
+	errno = 0;
+	val = strtoul(str, &end, 10);
+	if (errno || end == str || *end || val < min || val > max)
+		return -1;
+	*out = val;
+	return 0;
+}
+
+int parse_args(int argc, char **argv, struct obs_config *cfg)
+{
+	static const struct option longopts[] = {
+		{"interval", required_argument, NULL, 'i'},
+		{"duration", required_argument, NULL, 'd'},
+		{"output", required_argument, NULL, 'o'},
+		{"help", no_argument, NULL, 'h'},
+		{NULL, 0, NULL, 0},
+	};
+	unsigned long val;
+	int opt;
+	int i;
+
+	memset(cfg, 0, sizeof(*cfg));
+	cfg->interval_ms = 1000;
+
+	while ((opt = getopt_long(argc, argv, "+i:d:o:h", longopts, NULL)) !=
+	       -1) {
+		switch (opt) {
+		case 'i':
+			if (parse_uint(optarg, 10, 3600 * 1000, &val)) {
+				fprintf(stderr, "invalid interval: %s\n",
+					optarg);
+				return -1;
+			}
+			cfg->interval_ms = val;
+			break;
+		case 'd':
+			if (parse_uint(optarg, 1, UINT_MAX, &val)) {
+				fprintf(stderr, "invalid duration: %s\n",
+					optarg);
+				return -1;
+			}
+			cfg->duration_s = val;
+			break;
+		case 'o':
+			cfg->output = optarg;
+			break;
+		case 'h':
+			usage(stdout, argv[0]);
+			exit(0);
+		default:
+			return -1;
+		}
+	}
+
+	for (i = optind; i < argc; i++) {
+		if (cfg->npids == MAX_TARGETS) {
+			fprintf(stderr, "too many PIDs (max %d)\n",
+				MAX_TARGETS);
+			return -1;
+		}
+		if (parse_pid(argv[i], &cfg->pids[cfg->npids])) {
+			fprintf(stderr, "invalid PID: %s\n", argv[i]);
+			return -1;
+		}
+		cfg->npids++;
+	}
+
+	if (!cfg->npids) {
+		fprintf(stderr, "no PID given\n");
+		return -1;
+	}
 	return 0;
 }

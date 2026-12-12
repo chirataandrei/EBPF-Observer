@@ -2,6 +2,9 @@
 #ifndef OBSERVER_H
 #define OBSERVER_H
 
+/* Processes observed at once (command line PIDs and their children). */
+#define MAX_TARGETS 64
+
 /* <10us, <100us, <1ms, <10ms, >=10ms */
 #define SYSCALL_HIST_BUCKETS 5
 
