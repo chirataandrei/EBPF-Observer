@@ -68,22 +68,22 @@ Cum e făcut:
 
 ### Ce arată graficele
 
-![Ponderea bucket-urilor de durată](plots/histogram-share.png)
+![Ponderea bucket-urilor de durată](../plots/histogram-share.png)
 
 Diferența dintre workload-uri se vede dintr-o privire:
 - la `market-data-long` aproape toate syscall-urile sunt sub 10 µs, indiferent de IPC;
 - la consumer-ul `io-intensive` două treimi sunt în `<100us` (`write` + `fsync` pe fiecare mesaj), la fel pentru toate cele trei IPC-uri;
 - la `cpu-intensive` sunt atât de puține syscall-uri, încât câteva apeluri de la pornire schimbă procentele.
 
-![Histograma market-data-long](plots/histogram-market-data-long.png)
+![Histograma market-data-long](../plots/histogram-market-data-long.png)
 
 Pe axa logaritmică se vede coada: socket-urile au câteva zeci de apeluri peste 100 µs și câteva peste 1 ms (blocări în `recvfrom` / `sendto`), iar `shm` nu are nimic peste 1 ms.
 
-![Syscall-urile market-data-long](plots/syscalls-market-data-long.png)
+![Syscall-urile market-data-long](../plots/syscalls-market-data-long.png)
 
 Un mesaj înseamnă un `recvfrom` / `sendto` la socket-uri (~2,9 milioane), iar la `shm` doar `futex` (~1 milion), restul transferului făcându-se fără kernel.
 
-![Comparația între IPC-uri](plots/compare-ipc.png)
+![Comparația între IPC-uri](../plots/compare-ipc.png)
 
 `shm` face mai puține syscall-uri, dar de peste 10 ori mai multe comutări de context decât socket-urile la `market-data-long` (1,2K/s față de ~70/s): fiecare așteptare pe `futex` e o comutare voluntară.
 
@@ -208,7 +208,7 @@ O rulare în plus pe workload folosește `--self-stats`; ea nu e cronometrată, 
 
 Container cu 10 CPU-uri, kernel `7.0.14-linuxkit`, 5 rulări pe nivel. Cifrele brute sunt în `results/overhead/overhead.json`.
 
-![Încetinirea pe nivel](plots/overhead.png)
+![Încetinirea pe nivel](../plots/overhead.png)
 
 **`market-data-long` unix** (6,05 milioane de syscall-uri observate, producer + consumer):
 

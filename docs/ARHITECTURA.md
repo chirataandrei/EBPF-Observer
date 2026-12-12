@@ -1,6 +1,6 @@
 # Arhitectura proiectului eBPF Observer
 
-> Secțiunile 1–6 explică proiectul pornind de la partea obligatorie (TODO 1–6): ce e un program eBPF, cum se construiește, cum se măsoară un syscall. Secțiunea 4 descrie observer-ul în forma lui minimă, care a rămas nucleul celui final. **Secțiunea 7 descrie observer-ul așa cum e acum**, după bonus: toate programele, map-urile și modulele. Detaliile fiecărei funcționalități sunt în [REPORT.md](REPORT.md) și în `FAZA0.md`–`FAZA6.md`.
+> Secțiunile 1–6 explică proiectul pornind de la partea obligatorie (TODO 1–6): ce e un program eBPF, cum se construiește, cum se măsoară un syscall. Secțiunea 4 descrie observer-ul în forma lui minimă, care a rămas nucleul celui final. **Secțiunea 7 descrie observer-ul așa cum e acum**, după bonus: toate programele, map-urile și modulele. Detaliile fiecărei funcționalități sunt în [REPORT.md](../REPORT.md) și în `FAZA0.md`–`FAZA6.md`.
 
 Acest document explică cum sunt organizate piesele proiectului, cum comunică între ele și ce se întâmplă, pas cu pas, de la `bazel build` până la linia JSON din `results/`.
 
@@ -77,7 +77,8 @@ flowchart LR
 ebpf-observer/
 ├── MODULE.bazel, .bazelversion   # workspace Bazel (rules_cc), versiune fixată
 ├── run.sh                        # un experiment complet: workload + observer
-├── REPORT.md                     # analiza și descrierea funcționalităților
+├── REPORT.md, REPORT.pdf         # raportul final (PDF-ul se generează din .md)
+├── docs/                         # planul, stadiul, arhitectura și câte un document pe fază
 ├── example/                      # contor minimal de syscall-uri: punctul de start
 ├── observer/                     # observer-ul
 │   ├── observer.h                # tipuri comune kernel ↔ user
@@ -460,7 +461,7 @@ Un proces observat primește un **slot** (un index), care nu se refolosește. Co
 
 ### 7.4 Ieșirea
 
-Un fișier are o linie JSON pe obiect, deosebite prin cheia `event`: o linie `meta` (setările rulării), câte o linie `sample` pe proces la fiecare interval, evenimente individuale (`thread_start`, `thread_exit`, `process_start`, `process_exec`, `process_exit`, `latency_alert`), linii `block_device` și, cu `--self-stats`, linii `observer_stats`. Cheile cerute de enunț (`syscall_count`, `syscall_errors`, `unmatched_exits`, `start_failures`, `syscall_duration_histogram`) au rămas neschimbate în linia `sample`. Lista completă a cheilor e în [REPORT.md](REPORT.md).
+Un fișier are o linie JSON pe obiect, deosebite prin cheia `event`: o linie `meta` (setările rulării), câte o linie `sample` pe proces la fiecare interval, evenimente individuale (`thread_start`, `thread_exit`, `process_start`, `process_exec`, `process_exit`, `latency_alert`), linii `block_device` și, cu `--self-stats`, linii `observer_stats`. Cheile cerute de enunț (`syscall_count`, `syscall_errors`, `unmatched_exits`, `start_failures`, `syscall_duration_histogram`) au rămas neschimbate în linia `sample`. Lista completă a cheilor e în [REPORT.md](../REPORT.md).
 
 ### 7.5 Cum se adaugă o metrică
 

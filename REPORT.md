@@ -26,7 +26,7 @@ Exemplele JSON sunt rupte pe mai multe rânduri ca să poată fi citite; în fi�
 
 ## 1. Rezumat
 
-Observer-ul (`observer/`, C + eBPF + `libbpf`) se atașează la unul sau mai multe procese și scrie, la fiecare interval, câte o linie JSON pe proces cu ce face acel proces din punctul de vedere al kernelului. Partea obligatorie (TODO 1–6) e descrisă în [TODO1-6.md](TODO1-6.md), iar arhitectura în [ARHITECTURA.md](ARHITECTURA.md). Cheile cerute de enunț au rămas neschimbate în ieșire.
+Observer-ul (`observer/`, C + eBPF + `libbpf`) se atașează la unul sau mai multe procese și scrie, la fiecare interval, câte o linie JSON pe proces cu ce face acel proces din punctul de vedere al kernelului. Partea obligatorie (TODO 1–6) e descrisă în [TODO1-6.md](docs/TODO1-6.md), iar arhitectura în [ARHITECTURA.md](docs/ARHITECTURA.md). Cheile cerute de enunț au rămas neschimbate în ieșire.
 
 Răspunsurile la cele trei întrebări, pe scurt:
 
@@ -199,7 +199,7 @@ Aceeași histogramă pentru `io-intensive`, în număr de apeluri, pe axă logar
 
 ## 4. Observer-ul: opțiuni, procese, evenimente
 
-Fundația pe care stau celelalte funcționalități. Acoperă cinci puncte din lista de bonus: opțiuni de linie de comandă, logging pe niveluri, mai multe procese sau un arbore de procese, evenimente individuale prin ring buffer și ciclul de viață al thread-urilor. Detaliile de implementare sunt în [FAZA0.md](FAZA0.md).
+Fundația pe care stau celelalte funcționalități. Acoperă cinci puncte din lista de bonus: opțiuni de linie de comandă, logging pe niveluri, mai multe procese sau un arbore de procese, evenimente individuale prin ring buffer și ciclul de viață al thread-urilor. Detaliile de implementare sunt în [FAZA0.md](docs/FAZA0.md).
 
 **Drumul unei cifre, pe scurt.** Procesele observate nu sunt modificate. Programele BPF rulează în kernel, la evenimentele produse de ele, și adună contoare în map-uri; observer-ul le citește la fiecare interval, scade eșantionul anterior și scrie o linie JSON. Evenimentele individuale (un thread nou, un syscall lent) vin separat, printr-un ring buffer.
 
@@ -345,7 +345,7 @@ Limita verifier-ului e de 1 000 000 de instrucțiuni, deci toate programele sunt
 
 ## 5. Metrici de scheduler
 
-Acoperă cinci puncte din lista de bonus: timp și utilizare de CPU, comutări de context, migrări, întârziere runnable și timp off-CPU împărțit în runnable și blocat. Implementarea e în `observer/sched.bpf.h`; detaliile sunt în [FAZA1.md](FAZA1.md).
+Acoperă cinci puncte din lista de bonus: timp și utilizare de CPU, comutări de context, migrări, întârziere runnable și timp off-CPU împărțit în runnable și blocat. Implementarea e în `observer/sched.bpf.h`; detaliile sunt în [FAZA1.md](docs/FAZA1.md).
 
 ### Ce face
 
@@ -450,7 +450,7 @@ Din `scripts/summarize.py results`, medii pe secundă de timp observat (`cpu_tim
 
 ## 6. Statistici de syscall, alerte, stive
 
-Acoperă patru puncte din lista de bonus: defalcarea per syscall, cele mai lente N syscall-uri din fiecare interval, alertele de latență cu dovezi și stivele user-space. Implementarea e în `observer/syscall.bpf.h`, `syscalls.c` și `events.c`; detaliile sunt în [FAZA2.md](FAZA2.md).
+Acoperă patru puncte din lista de bonus: defalcarea per syscall, cele mai lente N syscall-uri din fiecare interval, alertele de latență cu dovezi și stivele user-space. Implementarea e în `observer/syscall.bpf.h`, `syscalls.c` și `events.c`; detaliile sunt în [FAZA2.md](docs/FAZA2.md).
 
 ### 6.1 Defalcare per syscall
 
@@ -571,7 +571,7 @@ latency_alert pid 1455251 tid 1455251 sendto 3648.462 ms (blocked 3648.456 ms, r
 
 ## 7. Memorie și I/O
 
-Acoperă patru puncte din lista de bonus: page faults, RSS, activitatea de I/O pe fișier, socket sau pipe și latența block I/O. Implementarea e în `observer/mem.bpf.h`, `io.bpf.h`, `io.c` și `fds.c`; detaliile sunt în [FAZA4.md](FAZA4.md). Toate sunt mereu pornite; `--per-fd K` alege doar mărimea tabelului pe descriptor.
+Acoperă patru puncte din lista de bonus: page faults, RSS, activitatea de I/O pe fișier, socket sau pipe și latența block I/O. Implementarea e în `observer/mem.bpf.h`, `io.bpf.h`, `io.c` și `fds.c`; detaliile sunt în [FAZA4.md](docs/FAZA4.md). Toate sunt mereu pornite; `--per-fd K` alege doar mărimea tabelului pe descriptor.
 
 ### 7.1 Page faults
 
@@ -690,7 +690,7 @@ Totaluri pe rulare, din `scripts/summarize.py results` (RSS: cel mai mare eșant
 
 ## 8. Grafice, comparație cu alte unelte, overhead
 
-Acoperă trei puncte din lista de bonus. Detaliile sunt în [FAZA3.md](FAZA3.md).
+Acoperă trei puncte din lista de bonus. Detaliile sunt în [FAZA3.md](docs/FAZA3.md).
 
 ### 8.1 Grafice
 
@@ -874,7 +874,7 @@ La niciun nivel nu s-au pierdut evenimente (`dropped_events` 0). Costul pe progr
 
 ## 9. Scenarii și metrici de aplicație
 
-Acoperă două puncte din lista de bonus: scenarii noi (rafale, consumer lent, încărcare de CPU, mai mulți consumatori) și metrici de aplicație corelate cu cele de kernel. Detaliile sunt în [FAZA5.md](FAZA5.md).
+Acoperă două puncte din lista de bonus: scenarii noi (rafale, consumer lent, încărcare de CPU, mai mulți consumatori) și metrici de aplicație corelate cu cele de kernel. Detaliile sunt în [FAZA5.md](docs/FAZA5.md).
 
 ### 9.1 Scenarii
 
@@ -1051,9 +1051,9 @@ Costul unui marcaj, măsurat în Faza 5 pe un binar nativ: 0,8 ns fără sondă 
 - **`read_bytes` / `write_bytes` sunt la nivel de syscall,** deci includ socket-uri, pipe-uri și `/dev/null`. `sendfile`, `splice`, `io_uring` și accesul prin `mmap` nu sunt numărate.
 - **Un proces primește doar cererile de disc trimise de el.** Scrierile amânate și jurnalul sistemului de fișiere sunt trimise de thread-uri ale kernelului și apar doar în linia `block_device`.
 - **`queue_depth` e aproximativ** (cele două poziții nu se citesc în același moment) și cere ID-uri crescătoare și producer-ul observat.
-- **Prezența sondelor `--app` încetinește workload-ul `scenarios` și când marcajele nu sunt apelate;** cauza nu e stabilită ([FAZA5.md](FAZA5.md), „Limite cunoscute”).
+- **Prezența sondelor `--app` încetinește workload-ul `scenarios` și când marcajele nu sunt apelate;** cauza nu e stabilită ([FAZA5.md](docs/FAZA5.md), „Limite cunoscute”).
 
-Limitele de detaliu ale fiecărei funcționalități sunt în secțiunea „Limite cunoscute” din `FAZA0.md`–`FAZA5.md`.
+Limitele de detaliu ale fiecărei funcționalități sunt în secțiunea „Limite cunoscute” din `docs/FAZA0.md`–`docs/FAZA5.md`.
 
 ## 11. Cum se reproduce
 
@@ -1077,7 +1077,7 @@ scripts/plot.py results                # plots/*.png
 sudo scripts/compare-tools.py market-data-long unix
 ```
 
-În containerul de aici, `cpu-spike` și `disk-spike` au fost rulate cu `WORKLOAD_BIN=/var/tmp/sc-native` (binare arm64 native ale `scenarios/`; comanda de compilare e în [FAZA5.md](FAZA5.md)), iar fișierele din `results/disk/` au fost făcute de mână, dintr-o copie a workload-ului pe discul mașinii virtuale:
+În containerul de aici, `cpu-spike` și `disk-spike` au fost rulate cu `WORKLOAD_BIN=/var/tmp/sc-native` (binare arm64 native ale `scenarios/`; comanda de compilare e în [FAZA5.md](docs/FAZA5.md)), iar fișierele din `results/disk/` au fost făcute de mână, dintr-o copie a workload-ului pe discul mașinii virtuale:
 
 ```console
 mkdir -p /var/tmp/io-disk/unix-sock && cp io-intensive/updates__10k.txt /var/tmp/io-disk/
@@ -1090,24 +1090,24 @@ Pe o mașină pe care directorul de lucru e pe un disc obișnuit și binarele su
 
 | Document | Ce conține |
 |---|---|
-| [TODO1-6.md](TODO1-6.md) | partea obligatorie: TODO 1–6 și filtrarea în namespace de PID |
-| [ARHITECTURA.md](ARHITECTURA.md) | arhitectura: build, programe BPF, map-uri, module, `run.sh` |
-| [FAZA0.md](FAZA0.md) – [FAZA6.md](FAZA6.md) | fiecare fază a bonusului: implementare, verificări, abateri de la plan, limite |
-| [PLAN.md](PLAN.md), [PROGRES.md](PROGRES.md) | planul bonusului și stadiul lui |
+| [TODO1-6.md](docs/TODO1-6.md) | partea obligatorie: TODO 1–6 și filtrarea în namespace de PID |
+| [ARHITECTURA.md](docs/ARHITECTURA.md) | arhitectura: build, programe BPF, map-uri, module, `run.sh` |
+| [FAZA0.md](docs/FAZA0.md) – [FAZA6.md](docs/FAZA6.md) | fiecare fază a bonusului: implementare, verificări, abateri de la plan, limite |
+| [PLAN.md](docs/PLAN.md), [PROGRES.md](docs/PROGRES.md) | planul bonusului și stadiul lui |
 
 ## 12. Cum am lucrat
 
 ### 12.1 Firul lucrului
 
-Am pornit de la partea obligatorie: TODO 1–6, descrise în [TODO1-6.md](TODO1-6.md). Abia după aceea ne-am uitat la bonus.
+Am pornit de la partea obligatorie: TODO 1–6, descrise în [TODO1-6.md](docs/TODO1-6.md). Abia după aceea ne-am uitat la bonus.
 
-Lista de bonus e lungă, așa că am făcut întâi un plan ([PLAN.md](PLAN.md)) și l-am împărțit în faze. Ordinea a ieșit din două întrebări: ce depinde de ce și cât costă fiecare punct.
+Lista de bonus e lungă, așa că am făcut întâi un plan ([PLAN.md](docs/PLAN.md)) și l-am împărțit în faze. Ordinea a ieșit din două întrebări: ce depinde de ce și cât costă fiecare punct.
 
 1. **Fundația înaintea metricilor.** Aproape orice metrică nouă are nevoie de aceleași lucruri: mai multe procese, stare pe thread, un canal pentru evenimente individuale, opțiuni. Le-am făcut pe toate în Faza 0, ca fazele următoare să adauge doar contoare.
 2. **Scheduler-ul înaintea syscall-urilor lente.** „De ce a durat mult acest syscall” are un răspuns doar dacă știi cât a stat thread-ul blocat și cât a așteptat un CPU. De aceea alertele cu dovezi (Faza 2) vin după metricile de scheduler (Faza 1).
 3. **Scenariile la sfârșit.** Un scenariu nu e o funcționalitate, e o întrebare pusă observer-ului. Are rost abia când observer-ul poate răspunde: cu metrici de scheduler, de I/O și de aplicație.
 
-Fiecare fază s-a încheiat cu un document (`FAZA0.md`–`FAZA6.md`) care spune ce s-a făcut, cum a fost verificat, unde ne-am abătut de la plan și ce limite au rămas. Raportul de față e rezumatul lor.
+Fiecare fază s-a încheiat cu un document (`docs/FAZA0.md`–`docs/FAZA6.md`) care spune ce s-a făcut, cum a fost verificat, unde ne-am abătut de la plan și ce limite au rămas. Raportul de față e rezumatul lor.
 
 ### 12.2 Regula care a ținut proiectul drept
 
@@ -1151,7 +1151,7 @@ Am folosit asistenți LLM pe tot parcursul proiectului, nu doar pentru întrebă
 
 **Cum l-am condus.**
 
-- **Câte o fază pe rând.** Fiecare sesiune pornea din `PROGRES.md`, care spune ce e gata și ce urmează, și se încheia cu documentul fazei. Așa, o sesiune nouă nu depindea de memoria celei dinainte.
+- **Câte o fază pe rând.** Fiecare sesiune pornea din `docs/PROGRES.md`, care spune ce e gata și ce urmează, și se încheia cu documentul fazei. Așa, o sesiune nouă nu depindea de memoria celei dinainte.
 - **Reguli scrise, nu repetate.** Restricțiile temei (doar C + eBPF + libbpf, fără `/proc` pentru metrici, workload-urile neatinse) stau într-un fișier pe care asistentul îl citește la fiecare sesiune.
 - **Validare cerută explicit.** Regula din secțiunea 12.2 e felul în care am ținut sub control un cod pe care nu l-am scris rând cu rând: fiecare metrică trebuia să treacă o comparație cu o referință pe care asistentul nu o putea potrivi din condei.
 
