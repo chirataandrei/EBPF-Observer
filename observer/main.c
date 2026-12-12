@@ -1,5 +1,4 @@
 #include <errno.h>
-#include <limits.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,7 +9,7 @@
 #include <linux/types.h>
 #include <bpf/libbpf.h>
 
-#include "observer.h"
+#include "obs.h"
 #include "observer.skel.h"
 
 #define SAMPLE_INTERVAL_SEC 1
@@ -23,22 +22,8 @@ static void on_signal(int sign)
 	stopping = 1;
 }
 
-static int parse_pid(const char *str, pid_t *pid)
-{
-	char *end;
-	long val;
-
-	errno = 0;
-	val = strtol(str, &end, 10);
-	if (errno || end == str || *end || val <= 0 || val > INT_MAX)
-		return -1;
-
-	*pid = (pid_t)val;
-	return 0;
-}
-
 static void stats_add(struct syscall_stats *dst,
-			  const struct syscall_stats *src)
+		      const struct syscall_stats *src)
 {
 	int b;
 
@@ -51,7 +36,7 @@ static void stats_add(struct syscall_stats *dst,
 }
 
 static void stats_sub(struct syscall_stats *dst,
-			  const struct syscall_stats *src)
+		      const struct syscall_stats *src)
 {
 	int b;
 
@@ -64,7 +49,7 @@ static void stats_sub(struct syscall_stats *dst,
 }
 
 static int read_totals(const struct bpf_map *map, struct syscall_stats *percpu,
-			   int ncpus, struct syscall_stats *total)
+		       int ncpus, struct syscall_stats *total)
 {
 	__u32 zero = 0;
 	int cpu;
@@ -84,29 +69,6 @@ static int read_totals(const struct bpf_map *map, struct syscall_stats *percpu,
 	for (cpu = 0; cpu < ncpus; cpu++)
 		stats_add(total, &percpu[cpu]);
 	return 0;
-}
-
-static void print_sample(pid_t pid, const struct syscall_stats *s)
-{
-	unsigned long long calls = 0;
-	int b;
-
-	for (b = 0; b < SYSCALL_HIST_BUCKETS; b++)
-		calls += s->duration_hist[b];
-
-	printf("{\"timestamp\":%lld,\"pid\":%d", (long long)time(NULL), pid);
-	printf(",\"syscall_count\":%llu", calls);
-	printf(",\"syscall_errors\":%llu", (unsigned long long)s->errors);
-	printf(",\"unmatched_exits\":%llu",
-		   (unsigned long long)s->unmatched_exits);
-	printf(",\"start_failures\":%llu",
-		   (unsigned long long)s->start_failures);
-	printf(",\"syscall_duration_histogram\":[");
-	for (b = 0; b < SYSCALL_HIST_BUCKETS; b++)
-		printf("%s%llu", b ? "," : "",
-			   (unsigned long long)s->duration_hist[b]);
-	printf("]}\n");
-	fflush(stdout);
 }
 
 int main(int argc, char **argv)
@@ -178,7 +140,7 @@ int main(int argc, char **argv)
 		delta = cur;
 		stats_sub(&delta, &prev);
 		prev = cur;
-		print_sample(pid, &delta);
+		print_sample(stdout, pid, &delta);
 	}
 	ret = 0;
 

@@ -5,6 +5,13 @@ SET_PATH = 'export PATH="$$PATH:/usr/sbin:/usr/local/sbin"; '
 
 BPFTOOL = "$${BPFTOOL:-bpftool}"
 
+# __TARGET_ARCH_* selects the pt_regs layout used by bpf_tracing.h
+TARGET_ARCH = ('case $$(uname -m) in x86_64) A=x86;; aarch64|arm64) A=arm64;; ' +
+               'riscv64) A=riscv;; s390x) A=s390;; *) A=$$(uname -m);; esac; ')
+
+# Fragments included by observer.bpf.c
+BPF_HDRS = glob(["*.bpf.h"], allow_empty = True)
+
 genrule(
     name = "vmlinux_h",
     outs = ["vmlinux.h"],
@@ -22,9 +29,12 @@ genrule(
         "observer.bpf.c",
         "observer.h",
         ":vmlinux_h",
-    ],
+    ] + BPF_HDRS,
     outs = ["observer.bpf.o"],
-    cmd = "clang -g -O2 -target bpf -I$(RULEDIR) -c $(location observer.bpf.c) -o $@",
+    cmd = TARGET_ARCH + "clang -g -O2 -target bpf -D__TARGET_ARCH_$$A " +
+          "-Wno-missing-declarations " +
+          "-I$(RULEDIR) -I$$(dirname $(location observer.bpf.c)) " +
+          "-c $(location observer.bpf.c) -o $@",
 )
 
 genrule(
@@ -43,8 +53,11 @@ cc_library(
 cc_binary(
     name = "observer",
     srcs = [
+        "cli.c",
         "main.c",
+        "obs.h",
         "observer.h",
+        "output.c",
     ],
     copts = [
         "-Wall",
