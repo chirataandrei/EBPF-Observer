@@ -24,3 +24,16 @@ cc_binary(
         "sleeper.c",
     ],
 )
+
+cc_binary(
+    name = "pf-touch",
+    srcs = ["pf-touch.c"],
+)
+
+cc_binary(
+    name = "io-lab",
+    srcs = ["io-lab.c"],
+    # No dynamic loader: every read and write is the program's own.
+    features = ["fully_static_link"],
+    linkstatic = True,
+)
